@@ -31,50 +31,35 @@ export function getCurlTarget(id: string): CurlTarget | undefined {
   return CURL_TARGETS.find((t) => t.id === id);
 }
 
-function looksLikeJson(s: string): boolean {
-  const t = s.trim();
-  return t.startsWith("{") || t.startsWith("[");
-}
-
-function prettyJson(s: string): string {
+/**
+ * The body as parsed JSON, or undefined when it should stay a string: it isn't sent as JSON, doesn't
+ * parse, or holds a number JavaScript would rewrite (a 19-digit id, 1.0).
+ */
+function jsonBody(parsed: CurlParsed): unknown {
+  const type = Object.entries(parsed.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1];
+  if (!parsed.body || !type || !/json/i.test(type)) return undefined;
   try {
-    return JSON.stringify(JSON.parse(s), null, 2);
+    const value: unknown = JSON.parse(parsed.body);
+    if (value === null || typeof value !== "object") return undefined;
+    const numbers = parsed.body.replace(/"(?:\\.|[^"\\])*"/g, '""').match(/-?\d[\d.eE+-]*/g) ?? [];
+    return numbers.every((n) => String(Number(n)) === n) ? value : undefined;
   } catch {
-    return s;
+    return undefined;
   }
-}
-
-/** Pretty JSON for use inside generated code: lines after the first are indented by `pad` to sit under the property that holds them. */
-function nestedJson(s: string, pad: string): string {
-  return prettyJson(s).split("\n").join(`\n${pad}`);
 }
 
 const PY_LITERALS: Record<string, string> = { true: "True", false: "False", null: "None" };
 
-/** JSON text as a Python literal (4-space indent, True/False/None), or null when it doesn't parse. */
-function pythonLiteral(s: string): string | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(s);
-  } catch {
-    return null;
-  }
+/** JSON value as a Python literal (4-space indent, True/False/None). */
+function pythonLiteral(value: unknown): string {
   return JSON.stringify(value, null, 4).replace(/"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b/g, (t) => PY_LITERALS[t] ?? t);
 }
 
-function headerLines(headers: Record<string, string>): string[] {
-  return Object.entries(headers).map(([k, v]) => `${k}: ${v}`);
-}
+/** Double-quoted string literal. JSON's escapes mean the same in JavaScript, Python and Go. */
+const quote = (s: string): string => JSON.stringify(s);
 
-/** Quote a string for a single-quoted JS string literal (no line breaks). */
-function jsSingle(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, "\\n");
-}
-
-/** Quote a string for a double-quoted Go string literal (no line breaks). */
-function goDouble(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
-}
+/** Indent every line after the first, so a block sits under the property that holds it. */
+const nest = (s: string, pad: string): string => s.split("\n").join(`\n${pad}`);
 
 /**
  * Generate source code for the parsed request in the requested language.
@@ -82,31 +67,34 @@ function goDouble(s: string): string {
 export function generateCurlCode(parsed: CurlParsed, target: CurlTargetId): string {
   const method = parsed.method.toUpperCase();
   const url = parsed.url;
-  const headers = headerLines(parsed.headers);
-  const hasBody = Boolean(parsed.body && method !== "GET" && method !== "HEAD");
+  const headers = Object.entries(parsed.headers);
   const body = parsed.body ?? "";
+  const hasBody = body !== "";
+  const json = jsonBody(parsed);
 
   switch (target) {
     case "fetch": {
       const lines: string[] = ["const response = await fetch("];
-      lines.push(`  "${url}",`);
+      lines.push(`  ${quote(url)},`);
       if (method !== "GET" || headers.length > 0 || hasBody) {
         lines.push("  {");
         if (method !== "GET") lines.push(`    method: "${method}",`);
         if (headers.length > 0) {
           lines.push("    headers: {");
-          headers.forEach((h) => {
-            const [k, ...rest] = h.split(": ");
-            lines.push(`      "${k}": "${jsSingle(rest.join(": "))}",`);
+          headers.forEach(([k, v]) => {
+            lines.push(`      ${quote(k)}: ${quote(v)},`);
           });
           lines.push("    },");
         }
-        if (hasBody) {
-          if (looksLikeJson(body)) {
-            lines.push(`    body: JSON.stringify(${nestedJson(body, "    ")}),`);
-          } else {
-            lines.push(`    body: ${JSON.stringify(body)},`);
-          }
+        if (hasBody && (method === "GET" || method === "HEAD")) {
+          lines.push(`    // fetch can't send a body with ${method}, so this one is left out:`);
+          lines.push(`    // body: ${quote(body)},`);
+        } else if (hasBody) {
+          lines.push(
+            json !== undefined
+              ? `    body: JSON.stringify(${nest(JSON.stringify(json, null, 2), "    ")}),`
+              : `    body: ${quote(body)},`,
+          );
         }
         lines.push("  }");
       }
@@ -120,21 +108,16 @@ export function generateCurlCode(parsed: CurlParsed, target: CurlTargetId): stri
       const lines: string[] = ["import axios from \"axios\";", ""];
       lines.push("const response = await axios.request({");
       lines.push(`  method: "${method}",`);
-      lines.push(`  url: "${url}",`);
+      lines.push(`  url: ${quote(url)},`);
       if (headers.length > 0) {
         lines.push("  headers: {");
-        headers.forEach((h) => {
-          const [k, ...rest] = h.split(": ");
-          lines.push(`    "${k}": "${jsSingle(rest.join(": "))}",`);
+        headers.forEach(([k, v]) => {
+          lines.push(`    ${quote(k)}: ${quote(v)},`);
         });
         lines.push("  },");
       }
       if (hasBody) {
-        if (looksLikeJson(body)) {
-          lines.push(`  data: ${nestedJson(body, "  ")},`);
-        } else {
-          lines.push(`  data: ${JSON.stringify(body)},`);
-        }
+        lines.push(`  data: ${json !== undefined ? nest(JSON.stringify(json, null, 2), "  ") : quote(body)},`);
       }
       lines.push("});");
       lines.push("");
@@ -146,21 +129,20 @@ export function generateCurlCode(parsed: CurlParsed, target: CurlTargetId): stri
       const lines: string[] = ["import requests", ""];
       lines.push(`response = requests.request(`);
       lines.push(`    "${method}",`);
-      lines.push(`    ${JSON.stringify(url)},`);
+      lines.push(`    ${quote(url)},`);
       if (headers.length > 0) {
         lines.push("    headers={");
-        headers.forEach((h) => {
-          const [k, ...rest] = h.split(": ");
-          lines.push(`        ${JSON.stringify(k)}: ${JSON.stringify(rest.join(": "))},`);
+        headers.forEach(([k, v]) => {
+          lines.push(`        ${quote(k)}: ${quote(v)},`);
         });
         lines.push("    },");
       }
       if (hasBody) {
-        const py = looksLikeJson(body) ? pythonLiteral(body) : null;
-        if (py !== null) {
-          lines.push(`    json=${py.split("\n").join("\n    ")},`);
+        if (json !== undefined) {
+          lines.push(`    json=${nest(pythonLiteral(json), "    ")},`);
         } else {
-          lines.push(`    data=${JSON.stringify(body)},`);
+          // requests sends a str as Latin-1, which fails on anything outside it.
+          lines.push(`    data=${quote(body)}${/[^\x00-\x7f]/.test(body) ? '.encode("utf-8")' : ""},`);
         }
       }
       lines.push(")");
@@ -170,18 +152,17 @@ export function generateCurlCode(parsed: CurlParsed, target: CurlTargetId): stri
     }
 
     case "go": {
-      const lines: string[] = ["import (", '\t"bytes"', '\t"fmt"', '\t"net/http"', ")", "", "func main() {"];
-      const bodyVar = hasBody ? "body" : "";
+      const lines: string[] = ["package main", "", "import (", ...(hasBody ? ['\t"bytes"'] : []), '\t"fmt"', '\t"net/http"', ")", "", "func main() {"];
       if (hasBody) {
-        lines.push(`\tbody := []byte(${JSON.stringify(body)})`);
+        lines.push(`\tbody := []byte(${quote(body)})`);
       }
-      lines.push(`\treq, err := http.NewRequest("${method}", "${goDouble(url)}", ${bodyVar ? "bytes.NewReader(body)" : "nil"})`);
+      lines.push(`\treq, err := http.NewRequest("${method}", ${quote(url)}, ${hasBody ? "bytes.NewReader(body)" : "nil"})`);
       lines.push("\tif err != nil {");
       lines.push("\t\tpanic(err)");
       lines.push("\t}");
-      headers.forEach((h) => {
-        const [k, ...rest] = h.split(": ");
-        lines.push(`\treq.Header.Set("${goDouble(k)}", "${goDouble(rest.join(": "))}")`);
+      headers.forEach(([k, v]) => {
+        // net/http ignores a Host header and reads req.Host instead.
+        lines.push(k.toLowerCase() === "host" ? `\treq.Host = ${quote(v)}` : `\treq.Header.Set(${quote(k)}, ${quote(v)})`);
       });
       lines.push("\tresp, err := http.DefaultClient.Do(req)");
       lines.push("\tif err != nil {");

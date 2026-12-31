@@ -161,6 +161,12 @@ describe("CSV", () => {
 });
 
 describe("cURL", () => {
+  it("passes on why a command is refused", () => {
+    const input = "curl https://x.io -d @body.json";
+    const raw = "--data reads from a file (@body.json), which the browser can't open. Paste the content into the command instead.";
+    expect(explain(input, raw, "curl").message).toBe(raw);
+  });
+
   it("no address", () => {
     const p = explain("curl -X POST", "Could not find URL in curl command", "curl");
     expect(p.message).toBe("No address found in this cURL command. Add a URL that starts with http:// or https://.");

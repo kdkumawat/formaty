@@ -95,6 +95,7 @@ Paste a cURL command to execute it locally and inspect the response:
 - **Response metadata**: HTTP status, size, timing, content-type
 - **Actions**: format, query, generate types/schema/OpenAPI from the response
 - **Generate code** from the parsed request: JavaScript `fetch`, Axios, Python `requests`, Go (`net/http`) - pick a target to write it to the output pane, copy, or download
+- **Understood options**: `-X`, `-H`, `-d` / `--data-*`, `--json`, `-G`, `-I`, `-u`, `-b`, `-A`, `-e`, `--oauth2-bearer`, `--url`, including a browser's "Copy as cURL" (bash). Multipart forms (`-F`) and bodies read from a file (`@file`) are refused with a message
 - Press `⌘/Ctrl + Enter` (or click the hint chip) to re-execute after editing the command
 
 This is a lightweight local-first API debugging flow - not a Postman clone (no environments, proxy, or collections).

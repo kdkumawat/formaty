@@ -214,6 +214,8 @@ function curlProblem(raw: string): Pick<InputProblem, "message" | "line"> | null
   if (/Could not find URL/.test(raw)) {
     return { message: "No address found in this cURL command. Add a URL that starts with http:// or https://.", line: null };
   }
+  // Requests parseCurl refuses: the reason is already written for the reader.
+  if (/reads from a file|not supported yet|can't send a body/.test(raw)) return { message: raw, line: null };
   if (/Not a curl command/.test(raw)) {
     return {
       message: "This does not start with curl. Start the command with curl and an address, or choose another format under Read as.",

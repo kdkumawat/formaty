@@ -69,4 +69,28 @@ describe("curl codegen", () => {
   it("throws for non-curl input", () => {
     expect(() => parseCurl("just some text")).toThrow();
   });
+
+  it("escapes quotes in header values so the code still parses", () => {
+    const parsed = parseCurl(`curl https://api.example.com -H 'If-None-Match: "abc"' -d 'x="1"'`);
+    const code = generateCurlCode(parsed, "fetch");
+    expect(code).toContain('"If-None-Match": "\\"abc\\""');
+    expect(() => new Function("return async () => {" + code + "}")).not.toThrow();
+  });
+
+  it("does not add a second Content-Type when the command has a lowercase one", () => {
+    const parsed = parseCurl("curl https://api.example.com -H 'content-type: application/json' -d '{}'");
+    expect(Object.keys(parsed.headers)).toEqual(["content-type"]);
+  });
+
+  it("keeps a JSON body as text when JavaScript would change its numbers", () => {
+    const parsed = parseCurl(`curl https://api.example.com -d '{"id":1234567890123456789}'`);
+    for (const t of CURL_TARGETS) expect(generateCurlCode(parsed, t.id)).toContain("1234567890123456789");
+  });
+
+  it("generates a complete Go file that only imports what it uses", () => {
+    const get = generateCurlCode(parseCurl("curl https://api.example.com"), "go");
+    expect(get.startsWith("package main\n")).toBe(true);
+    expect(get).not.toContain('"bytes"');
+    expect(generateCurlCode(parseCurl("curl https://api.example.com -d a=1"), "go")).toContain('"bytes"');
+  });
 });
