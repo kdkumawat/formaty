@@ -4,10 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/kit";
-import { TOUR_STEPS as ALL_TOUR_STEPS } from "@/lib/tourSteps";
-
-// Mode switch and status bar no longer exist (tabs are typed, no bottom bar): drop their steps.
-const TOUR_STEPS = ALL_TOUR_STEPS;
+import { TOUR_STEPS } from "@/lib/tourSteps";
 
 interface GuidedTourProps {
   open: boolean;
@@ -150,7 +147,13 @@ export function GuidedTour({ open, onOpenChange, onExit }: GuidedTourProps) {
       // after render via a follow-up effect.
       const cardHeight = cardRef.current?.offsetHeight ?? 190;
       const below = next.top + next.height + PAD + cardHeight <= window.innerHeight - PAD;
-      const top = below ? next.top + next.height + PAD : Math.max(PAD, next.top - PAD - cardHeight);
+      const above = next.top - PAD - cardHeight >= PAD;
+      // A target too tall for a card outside it (the editor) gets the card in its lower half, clear of its first lines.
+      const top = below
+        ? next.top + next.height + PAD
+        : above
+        ? next.top - PAD - cardHeight
+        : next.top + next.height * 0.75 - cardHeight / 2;
       const left = clamp(next.left + next.width / 2 - CARD_WIDTH / 2, PAD, window.innerWidth - CARD_WIDTH - PAD);
       setCardPos({ top, left });
     };
@@ -245,9 +248,13 @@ export function GuidedTour({ open, onOpenChange, onExit }: GuidedTourProps) {
   const controls = useMemo(
     () => (
       <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--workspace-border)] pt-3">
-        <Button variant="ghost" onClick={skip}>
-          Skip
-        </Button>
+        {isLast ? (
+          <span />
+        ) : (
+          <Button variant="ghost" onClick={skip}>
+            Skip
+          </Button>
+        )}
         <div className="flex items-center gap-2">
           {stepIndex > 0 && (
             <Button variant="secondary" onClick={goBack}>
@@ -323,7 +330,7 @@ export function GuidedTour({ open, onOpenChange, onExit }: GuidedTourProps) {
         className={`w-full overflow-y-auto rounded-lg border border-[var(--workspace-border)] bg-[var(--workspace-panel)] p-4 shadow-2xl shadow-black/20 outline-none ${
           !isDesktop ? "max-h-[80vh] max-w-[92vw]" : "max-w-sm"
         }`}
-        style={{ maxWidth: isDesktop ? "24rem" : "92vw" }}
+        style={{ maxWidth: "min(24rem, 92vw)" }}
       >
         {cardBody}
       </motion.div>

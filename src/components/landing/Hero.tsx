@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ALL_TOOL_ROUTES } from "@/lib/seo";
+import { TOOL_COUNT } from "@/lib/toolIndex";
 import { HeroBench } from "./HeroBench";
 import { KeyLink } from "./KeyLink";
 import { LINK, WRAP } from "./ui";
@@ -28,7 +28,7 @@ export function Hero() {
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
             </KeyLink>
-            <Link href="/tools" className={LINK}>Browse all {ALL_TOOL_ROUTES.length} tools</Link>
+            <Link href="/tools" className={LINK}>Browse all {TOOL_COUNT} tools</Link>
           </div>
           <ul className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-[var(--workspace-text-muted)]">
             {FACTS.map((f) => (

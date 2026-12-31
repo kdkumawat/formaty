@@ -295,7 +295,7 @@ export function OutputHeader(p: OutputHeaderProps) {
   const [narrow, setNarrow] = useState(false);
   // Under ~800px the chips still fit but the view control no longer does beside them (non-JSON input adds chips), so it becomes a dropdown first.
   const [tight, setTight] = useState(false);
-  // Under ~480px (phones) the view and SQL dialect move into the options menu, so they never cover the output picker.
+  // Under ~480px (phones) the view, SQL dialect and download move into the options menu, so they never cover the output picker.
   const [phone, setPhone] = useState(false);
   useEffect(() => {
     const el = rootRef.current;
@@ -327,9 +327,10 @@ export function OutputHeader(p: OutputHeaderProps) {
   const optionsMenu = hasOptions || (narrow && p.canMoveToInput) ? (
     <Menu>
       <MenuTrigger asChild>
-        <IconButton label="Options">
-          <Cog6ToothIcon />
-        </IconButton>
+        {/* Text alone on phones, where the row has no space for the icon as well. */}
+        <Button variant="ghost" icon={phone ? undefined : <Cog6ToothIcon />} className={phone ? "px-1.5" : undefined}>
+          Options
+        </Button>
       </MenuTrigger>
       <MenuContent align="end" className="w-60">
         {phone && p.isData && (
@@ -403,6 +404,7 @@ export function OutputHeader(p: OutputHeaderProps) {
           </>
         )}
         <MenuSeparator />
+        {phone && <MenuItem disabled={!p.canDownload} onSelect={() => p.onDownload()}>Download</MenuItem>}
         {narrow && p.canMoveToInput && <MenuItem onSelect={p.onMoveToInput}>Move to input</MenuItem>}
         {hasOptions && <MenuItem onSelect={p.onResetOptions}>Reset</MenuItem>}
       </MenuContent>
@@ -429,7 +431,8 @@ export function OutputHeader(p: OutputHeaderProps) {
         }
         right={
           <ResultActions
-            onDownload={p.onDownload}
+            // On phones it is in the options menu, so the output picker keeps room for its label.
+            onDownload={phone && optionsMenu ? undefined : p.onDownload}
             canDownload={p.canDownload}
             copy={p.copy}
             options={

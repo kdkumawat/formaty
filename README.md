@@ -32,7 +32,7 @@ Everything runs **in your browser** - no accounts, no uploads, no installs. Past
   - **Schemas** - JSON Schema, OpenAPI 3.1, schema validation
   - **Tables** - Markdown & HTML table exports from any tabular view
 - **File input** - drag & drop JSON / CSV / YAML / XML / TXT (or compare two files at once) - never uploaded
-- **18+ developer utils**: UUID, Base64, JWT decoder, SHA hashing, password generator, URL encode/parse, case conversion, regex tester, hex, time, lorem, text stats and more
+- **18 developer utils**: UUID, Base64, JWT decoder, SHA hashing, password generator, URL encode/parse, case conversion, regex tester, hex, time, lorem, text stats and more
 - **Keyboard-first**: every action reachable from the keyboard (press `?` in the app)
 - **Share exact state** via optional links - tool, input, output, view, query, compare sides, settings; or embed a tool with `?embed=1`
 - **Works offline** after the first visit; multi-tab workspace with per-tab state
