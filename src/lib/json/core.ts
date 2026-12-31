@@ -52,6 +52,13 @@ export interface SearchMatch {
 }
 
 
+/** True when the next character that is not whitespace closes an object or array. */
+function closesAfter(input: string, from: number): boolean {
+  let i = from;
+  while (i < input.length && /\s/.test(input[i])) i++;
+  return input[i] === "}" || input[i] === "]";
+}
+
 /**
  * Convert Python/JS-style single-quoted strings to double-quoted JSON strings.
  * Leaves already double-quoted segments intact; strips trailing commas.
@@ -110,10 +117,11 @@ function normalizeLooseJson(input: string): string {
       }
       continue;
     }
-    out += c;
+    // Only here, outside strings, is a comma before a closing bracket a trailing one.
+    if (c !== "," || !closesAfter(input, i + 1)) out += c;
     i++;
   }
-  return out.replace(/,\s*([\]}])/g, "$1");
+  return out;
 }
 
 /** Parse JSON; accepts common loose forms (single quotes, trailing commas). */
