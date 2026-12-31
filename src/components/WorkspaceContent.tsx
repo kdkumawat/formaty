@@ -198,6 +198,9 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 
+/** Shown when a result needs a cURL response that has not been fetched. */
+const SEND_FIRST = "Press Send request first to get a response.";
+
 export function WorkspaceContent({
   initialState,
   sharedLinkId: initialSharedLinkId,
@@ -735,29 +738,31 @@ export function WorkspaceContent({
   const detectedInputFormat = useMemo(() => detectFormat(input), [input]);
   const resolvedInputFormat: InputFormatKind = inputFormatOverride ?? detectedInputFormat;
 
+  /** True for a cURL command whose response has not been fetched. Converting it must wait for a deliberate send. */
+  const needsSend = useCallback((textOverride?: string): boolean => {
+    const source = textOverride ?? input;
+    const fmt = textOverride ? detectFormat(source) : resolvedInputFormat;
+    return fmt === "curl" && curlCacheRef.current?.input !== source;
+  }, [input, resolvedInputFormat]);
+  const needsSendRef = useRef(needsSend);
+  needsSendRef.current = needsSend;
+  /** Empties the result pane of a command that has not been sent, so an older response is not taken for its own. */
+  const clearResponse = useCallback(() => {
+    setOutput("");
+    setParsedOutput(null);
+    setCurlMeta(null);
+  }, []);
+
   /** The input with its numbers digit for digit, for writers. Use plainNumbers() to compute with it or keep it in state. */
   const getParsedInput = useCallback(async (textOverride?: string): Promise<JsonValue> => {
     const source = textOverride ?? input;
     const inputFmt = textOverride ? detectFormat(source) : resolvedInputFormat;
     if (inputFmt === "curl") {
+      // Never sends: a request goes out only from parseOnly with `send`.
       const cache = curlCacheRef.current;
-      let responseText: string;
-      if (cache && cache.input === source) {
-        responseText = cache.result;
-        if (cache.meta) setCurlMeta(cache.meta);
-      } else {
-        setCurlFetching(true);
-        try {
-          const parsed = parseCurl(source);
-          const executed = await executeCurlDetailed(parsed);
-          responseText = executed.body;
-          setCurlMeta(executed);
-          setLastExecutedCurlInput(source);
-          curlCacheRef.current = { input: source, result: responseText, meta: executed };
-        } finally {
-          setCurlFetching(false);
-        }
-      }
+      if (!cache || cache.input !== source) throw new Error(SEND_FIRST);
+      if (cache.meta) setCurlMeta(cache.meta);
+      const responseText = cache.result;
       const fmt = detectFormat(responseText) === "curl" ? "json" : (detectFormat(responseText) as FormatKind);
       return run<JsonValue>("parseFormat", { input: responseText, format: fmt, exact: true });
     }
@@ -1851,6 +1856,7 @@ export function WorkspaceContent({
     if (!sessionRestoredRef.current || !input.trim() || !activeOperation) return;
     sessionRestoredRef.current = false;
     if (activeOperation === "diff") return;
+    if (needsSendRef.current()) return; // Opening a tab must not send its command.
     const id = setTimeout(() => {
       if (activeOperation === "generateTypes") {
         trackEvent("generate_types", { language: typeLanguage });
@@ -1993,6 +1999,8 @@ export function WorkspaceContent({
     if (!activeOperation || !STICKY_OPS.includes(activeOperation)) return;
     const id = setTimeout(() => {
       if (!inputRef.current.trim()) return;
+      // Opening a tab or editing a command must not send it.
+      if (needsSendRef.current(inputRef.current)) return;
       executeOperationRef.current?.(activeOperation, {
         inputText: inputRef.current,
         ...(activeOperation === "generateTypes" ? { typeLanguage } : {}),
@@ -2069,8 +2077,14 @@ export function WorkspaceContent({
   // path: a duplicate call always carries the same input text within a short
   // window, while a deliberate re-run after editing changes the text.
   const lastParseRunRef = useRef<{ at: number; text: string } | null>(null);
-  const parseOnly = useCallback((inputOverride?: string, formatOverride?: InputFormatKind) => {
+  // `send` is set only by Send request and Ctrl/Cmd+Enter. Without it a cURL command is shown but not sent:
+  // it may come from a share link, a paste or a restored tab, and a request can change things on its server.
+  const parseOnly = useCallback((inputOverride?: string, formatOverride?: InputFormatKind, send = false) => {
     const text = inputOverride ?? input;
+    if (!send && (formatOverride ?? resolvedInputFormat) === "curl" && curlCacheRef.current?.input !== text) {
+      clearResponse();
+      return;
+    }
     const now = Date.now();
     const last = lastParseRunRef.current;
     if (last && now - last.at < 1000 && last.text === text) return;
@@ -2145,7 +2159,7 @@ export function WorkspaceContent({
         setBusy(false);
       }
     })();
-  }, [input, resolvedInputFormat, run, convertJsonToOutput, setOutputData, isDesktopLayout, activeOperation, typeLanguage]);
+  }, [input, resolvedInputFormat, clearResponse, run, convertJsonToOutput, setOutputData, isDesktopLayout, activeOperation, typeLanguage]);
 
   /** Open the guided tour (auto-start or explicit replay). Never double-opens. */
   const openTour = useCallback((source: "auto" | "settings" | "palette" | "statusbar") => {
@@ -2233,6 +2247,13 @@ export function WorkspaceContent({
     // TOML/XML pick can't leak into a later Format. Format/Beautify/types keep the target.
     const keepsTarget = action === "format" || action === "beautify" || action === "generateTypes";
     if (!keepsTarget) setConvertToFormat("json");
+    if (action !== "diff" && needsSend(options?.inputText)) {
+      // Keep the choice, so sending the request produces it.
+      if (STICKY_OPS.includes(action)) setActiveOperation(action);
+      clearResponse();
+      toast({ message: SEND_FIRST, type: "info" });
+      return;
+    }
     setBusy(true);
     setError(null);
     void (async () => {
@@ -2326,12 +2347,20 @@ export function WorkspaceContent({
         setBusy(false);
       }
     })();
-  }, [getParsedInput, parseSchemaToObject, run, convertJsonToOutput, setOutputData, schemaInput, typeLanguage, formatOptions, convertToFormat, resolvedInputFormat, sqlDialect, typeName, sqlTable, output, parsedOutput]);
+  }, [needsSend, clearResponse, getParsedInput, parseSchemaToObject, run, convertJsonToOutput, setOutputData, schemaInput, typeLanguage, formatOptions, convertToFormat, resolvedInputFormat, sqlDialect, typeName, sqlTable, output, parsedOutput]);
 
   const runConvert = useCallback((toFormat: FormatKind, inputText?: string) => {
     trackEvent("convert", { to_format: toFormat, mode: "transform" });
     setConvertToFormat(toFormat);
     setFocusedPane("output");
+    if (needsSend(inputText)) {
+      setActiveOperation(null);
+      setOutputExt(EXT_BY_FORMAT[toFormat]);
+      setOutputLanguage(toFormat);
+      clearResponse();
+      toast({ message: SEND_FIRST, type: "info" });
+      return;
+    }
     if (!isDesktopLayout) setMobileShowOutput(true);
     setBusy(true);
     setError(null);
@@ -2350,7 +2379,7 @@ export function WorkspaceContent({
         setBusy(false);
       }
     })();
-  }, [getParsedInput, convertJsonToOutput, isDesktopLayout]);
+  }, [needsSend, clearResponse, getParsedInput, convertJsonToOutput, isDesktopLayout]);
 
   useEffect(() => {
     executeOperationRef.current = executeOperation;
@@ -3091,6 +3120,7 @@ export function WorkspaceContent({
       setError(null);
       setValidationError(null);
       parseOnly(finalText, fmt);
+      if (fmt === "curl") return;
       setFocusedPane("output");
       if (!isDesktopLayout) setMobileShowOutput(true);
     },
@@ -3164,7 +3194,7 @@ export function WorkspaceContent({
         // dispatches it a beat later), so the shortcut works regardless of platform
         // modifier (e.g. plain Ctrl on macOS) or which pane has focus.
         event.preventDefault();
-        parseOnly();
+        parseOnly(undefined, undefined, true);
       }
       if (event.key.toLowerCase() === "v") {
         const target = event.target as HTMLElement;
@@ -3232,8 +3262,10 @@ export function WorkspaceContent({
       setError(null);
       setValidationError(null);
       parseOnly(text, detectFormat(text));
-      setFocusedPane("output");
-      if (!isDesktopLayout) setMobileShowOutput(true);
+      if (detectFormat(text) !== "curl") {
+        setFocusedPane("output");
+        if (!isDesktopLayout) setMobileShowOutput(true);
+      }
       toast({ message: `Loaded ${file.name}` });
     } catch {
       toast({ message: "Could not read that file. Check that it is a text file and try again.", type: "error" });
@@ -3735,6 +3767,7 @@ export function WorkspaceContent({
     setError(null);
     setValidationError(null);
     parseOnly(sample, kind);
+    if (kind === "curl") return;
     setFocusedPane("output");
     if (!isDesktopLayout) setMobileShowOutput(true);
   };
@@ -4315,7 +4348,7 @@ export function WorkspaceContent({
               fontSize={editorFontSize}
               wordWrap={lineWrap ? "on" : "off"}
               onEditorMount={(api) => { inputEditorApiRef.current = api; }}
-              onCtrlEnter={parseOnly}
+              onCtrlEnter={() => parseOnly(undefined, undefined, true)}
               onCursorChange={(line, column) => { setCursorPosition({ line, column }); cursorPositionRef.current = { line, column }; }}
               disableLargeMode={forceFullEditor}
             />
@@ -4326,7 +4359,7 @@ export function WorkspaceContent({
           {resolvedInputFormat === "curl" && !inputEmpty && (
             <CurlSendStrip
               // A click always sends again; only Ctrl+Enter may reuse the last response.
-              onSend={() => { curlCacheRef.current = null; parseOnly(); setFocusedPane("input"); }}
+              onSend={() => { curlCacheRef.current = null; parseOnly(undefined, undefined, true); setFocusedPane("input"); }}
               sending={curlFetching}
               disabled={inputValid === false}
               sent={input === lastExecutedCurlInput}
@@ -4549,7 +4582,7 @@ export function WorkspaceContent({
                 </div>
               ) : (
                 <div className="flex h-full min-h-[120px] items-start p-3 text-[13px] text-[var(--workspace-text-muted)]">
-                  {inputInvalid ? "Fix the input to see the result." : "The result appears here."}
+                  {inputInvalid ? "Fix the input to see the result." : resolvedInputFormat === "curl" ? "Press Send request to see the response." : "The result appears here."}
                 </div>
               )
             ) : null}

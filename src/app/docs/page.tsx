@@ -92,7 +92,7 @@ export default function DocsPage() {
                 items={[
                   ["JSON, XML, YAML, TOML", "Convert between any of them. The output chips and the More menu choose the target."],
                   ["CSV", "Read as an array of objects. The command palette has CSV delimiter entries for comma, tab, semicolon and pipe."],
-                  ["cURL", <>A pasted curl command is parsed and shown as JSON. <Ui>Send request</Ui> appears in the input header and runs it. <Ui>More</Ui> lists <Ui>Code from this cURL</Ui> for client code.</>],
+                  ["cURL", <><Ui>Send request</Ui> under the editor runs a pasted command and shows the response. Nothing is sent until you press it (or Ctrl/Cmd+Enter), also when the command comes from a share link. <Ui>More</Ui> lists <Ui>Code from this cURL</Ui> for client code.</>],
                 ]}
               />
             </Section>

@@ -47,7 +47,7 @@ export function StatusBar({ details, requestHost = null, liveTransform, onLiveTr
             <span className="hidden max-[420px]:inline">Private</span>
           </Link>
         ) : (
-          <Tooltip content="Sending this request, or converting its response, contacts that server straight from your browser. Nothing goes to Formaty." side="top">
+          <Tooltip content="Pressing Send request contacts that server straight from your browser. Until then nothing is sent, and nothing goes to Formaty." side="top">
             <Link href="/docs#privacy" className="inline-flex shrink-0 items-center gap-1 hover:text-[var(--workspace-text)]">
               <GlobeAltIcon className="size-3.5" aria-hidden />
               <span className="max-w-[260px] truncate max-sm:max-w-[150px]">{requestHost ? `Sends to ${requestHost}` : "Sends a request"}</span>
