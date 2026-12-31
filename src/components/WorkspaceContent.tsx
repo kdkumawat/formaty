@@ -614,6 +614,8 @@ export function WorkspaceContent({
     outputExt?: string;
   } | null>(null);
   const isViewingSharedRef = useRef(false);
+  /** The page was opened from a share link. Never reset, unlike the refs that track the current session. */
+  const openedFromLinkRef = useRef(false);
 
   const isGraphView = rightView === "graph" && Boolean(parsedOutput);
   const canDownload = useMemo(
@@ -1495,6 +1497,7 @@ export function WorkspaceContent({
     const state = hash ? decodeState(hash) : null;
     if (state) {
       if (shared) isViewingSharedRef.current = true;
+      openedFromLinkRef.current = true;
       // A shared link opens as extra tab(s) on top of the visitor's own saved tabs (merged by the
       // effect below once the session has loaded), never in place of them.
       pendingShareRef.current = upgradeListOptions(state, state.listOptionsVersion);
@@ -2199,7 +2202,7 @@ export function WorkspaceContent({
     if (onboarded) return;
     // Mid-workflow landings (shared link, tool preset, restored session) skip the tour.
     const hasToolPreset = !!searchParams?.get("tool");
-    const suppressed = !!initialState || isViewingSharedRef.current || hasToolPreset || !!loadedToolPreset || sessionRestoredRef.current;
+    const suppressed = !!initialState || openedFromLinkRef.current || isViewingSharedRef.current || hasToolPreset || !!loadedToolPreset || sessionRestoredRef.current;
     if (suppressed) return;
     // Suppress the quick-tip toast for this session before the tour opens.
     setShowFirstRunHint(false);

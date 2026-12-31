@@ -7,7 +7,7 @@ import { generateTypes } from "@/lib/json/core";
 import { summarizeDiffFromText } from "@/lib/json/diff";
 import { DEFAULT_LIST_PARSE_OPTIONS, buildListSummary, compareLists, formatListItems } from "@/lib/json/listCompare";
 import { ALL_TOOL_ROUTES } from "@/lib/seo";
-import { UTIL_TABS } from "@/lib/utils/devtools";
+import { UTIL_COUNT } from "@/lib/toolIndex";
 import { FormatTag, TAG_NAME, type TagId } from "./FormatTag";
 import { H2, LINK_SM, WRAP } from "./ui";
 import { utilHref, utilLabel } from "./utilLinks";
@@ -188,7 +188,7 @@ ${where}`} lang="sql" />
           <Card
             icon="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4L15 12l-3-3z"
             title="Utilities"
-            blurb={`${UTIL_TABS.length} small tools for the small jobs: encoders, hashes, time zones, regex and more.`}
+            blurb="Small tools for the small jobs: encoders, hashes, time zones, regex and more."
             example={
               <dl className="m-0 flex flex-col gap-2">
                 {GROUPS.filter((g) => g.name).map((g) => (
@@ -204,7 +204,7 @@ ${where}`} lang="sql" />
               </dl>
             }
             links={[]}
-            all={{ href: "/utils", label: `All ${UTIL_TABS.length} utilities` }}
+            all={{ href: "/utils", label: `All ${UTIL_COUNT} utilities` }}
           />
         </div>
       </div>

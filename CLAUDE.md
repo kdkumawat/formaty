@@ -35,7 +35,7 @@ Every tool page (`/json-formatter`, `/compare-lists`, `/json-to-sql`, etc.) rend
 - `TOOL_REDIRECTS` — removed routes mapped to their replacement (old URL redirects instead of 404ing).
 - `TOOL_PRESETS` — workspace state applied when a tool links into `/playground`.
 
-**Adding or editing a tool = edit `src/lib/seo.ts`. Do not create new page files.** `generateStaticParams` + `dynamicParams = false` are set because the build is a static export: every route must be pre-rendered, and unknown paths must 404.
+**Adding or editing a tool = edit `src/lib/seo.ts`. Do not create new page files.** Also give it a one-line description and a group in `src/lib/toolIndex.ts`, which feeds the `/tools` list and its search and holds `TOOL_COUNT` / `UTIL_COUNT`, the only tool counts to show in copy. `generateStaticParams` + `dynamicParams = false` are set because the build is a static export: every route must be pre-rendered, and unknown paths must 404.
 
 Other App Router routes are mostly static/SEO surfaces: `src/app/playground` (the workspace), `src/app/tools`, `src/app/utils/[slug]`, `src/app/guides/[slug]`, `src/app/docs`, `src/app/changelog`.
 

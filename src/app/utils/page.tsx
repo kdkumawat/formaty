@@ -3,11 +3,12 @@ import { Footer, GroupedRows, PageHero } from "@/components/landing";
 import { SITE_URL } from "@/lib/seo";
 import { INSTANT_PAGE } from "@/lib/seoInstant";
 import { UTIL_PAGES, UTIL_ROUTES } from "@/lib/seoUtils";
+import { UTIL_COUNT } from "@/lib/toolIndex";
 
 const SITE_NAME = "Formaty";
 const TITLE = "Developer Utils - Free Online Tools | Formaty";
 const DESCRIPTION =
-  "17+ free online developer utils: UUID generator, Base64 encoder, JWT decoder, SHA hash, password generator, URL encode/parse, case converter, regex tester, color converter, cron explainer, timezone converter and more. No sign-up, runs locally in your browser.";
+  `${UTIL_COUNT} free online developer utils: UUID generator, Base64 encoder, JWT decoder, SHA hash, password generator, URL encode/parse, case converter, regex tester, color converter, cron explainer, timezone converter and more. No sign-up, runs locally in your browser.`;
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -111,7 +112,7 @@ export default function UtilsIndexPage() {
       <PageHero
         crumbs={[{ label: "Formaty", href: "/" }, { label: "Utils" }]}
         title="Developer utils, all in one place."
-        intro="17+ free online utilities for everyday engineering work: identifiers, encoding, hashing, text reshaping, timezones, and format conversion. Everything runs locally in your browser: no sign-up, no uploads, no limits."
+        intro={`${UTIL_COUNT} free online utilities for everyday engineering work: identifiers, encoding, hashing, text reshaping, timezones, and format conversion. Everything runs locally in your browser: no sign-up, no uploads, no limits.`}
       />
       <main id="main" className="flex-1">
         <GroupedRows

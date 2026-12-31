@@ -4,6 +4,7 @@
 // Fails on non-200, pageerror, console.error, same-origin requests >= 400,
 // horizontal overflow, and serious/critical axe violations. No screenshots.
 // Also opens cURL share links and fails if one sends its request before Send request is pressed.
+// Also checks the tools page search, the welcome tour and that the result header's Options button fits.
 // SMOKE_CHANNEL=chrome uses an installed Chrome instead of Playwright's Chromium.
 import { createServer } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -133,6 +134,89 @@ async function checkCurlLink(browser, base, output, state) {
   return errs.map((e) => `FAIL cURL share link (${output}) ${e}`);
 }
 
+/** The tools page search, the welcome tour (new visitors only, not on a shared link) and the result header's fit. */
+async function checkWorkspace(browser, base) {
+  const errs = [];
+  const open = async (path, onboarded, viewport) => {
+    const ctx = await browser.newContext({ viewport });
+    if (onboarded) await ctx.addInitScript(() => localStorage.setItem("formaty-onboarded", "1"));
+    const page = await ctx.newPage();
+    await page.goto(base + path);
+    return page;
+  };
+  const step = async (name, run) => {
+    try {
+      await run();
+    } catch (e) {
+      errs.push(`FAIL ${name} error: ${e.message.split("\n")[0]}`);
+    }
+  };
+  const desktop = { width: 1280, height: 800 };
+  const link = (state) => `/playground#j:${encodeURIComponent(JSON.stringify(state))}`;
+  await Promise.all([
+    step("tools search", async () => {
+      const page = await open("/tools", true, desktop);
+      const rows = page.locator("main li");
+      const total = await rows.count();
+      await page.getByRole("searchbox").fill("yaml json");
+      await page.getByText(/^\d+ tools$/).waitFor();
+      await page.waitForFunction((n) => document.querySelectorAll("main li").length < n, total);
+      if (!(await page.getByRole("link", { name: "JSON to YAML Converter" }).count())) errs.push("FAIL tools search misses JSON to YAML");
+      await page.getByRole("searchbox").fill("zzzz");
+      await page.getByText("No tool matches").waitFor();
+      await page.context().close();
+    }),
+    step("welcome tour", async () => {
+      const page = await open("/playground", false, desktop);
+      const tour = page.getByRole("dialog", { name: "Product tour" });
+      await tour.waitFor();
+      for (const n of [1, 2, 3]) {
+        await tour.getByText(`${n}/3`).waitFor();
+        await tour.getByRole("button", { name: n < 3 ? "Next" : "Done" }).click();
+      }
+      await tour.waitFor({ state: "detached" });
+      await page.context().close();
+    }),
+    step("tour on a shared link", async () => {
+      const page = await open(link({ input: '{"a":1}' }), false, desktop);
+      await page.getByRole("button", { name: "Options", exact: true }).waitFor();
+      await page.waitForTimeout(3000); // it opens 1.2s after load
+      if (await page.getByRole("dialog", { name: "Product tour" }).count()) errs.push("FAIL the welcome tour opened on a shared link");
+      await page.context().close();
+    }),
+    step("result header", async () => {
+      await Promise.all([360, 390, 480, 640, 768, 1024, 1280, 1600].map(async (width) => {
+        const state = width < 480 ? { activeOperation: "generateTypes", typeLanguage: "typescript" } : {}; // a long label
+        const page = await open(link({ input: '{"a":1}', ...state }), true, { width, height: 800 });
+        const options = page.getByRole("button", { name: "Options", exact: true });
+        await page.locator('[data-tour="status-bar"]').waitFor();
+        await page.waitForTimeout(1500);
+        if (!(await options.isVisible())) errs.push(`FAIL Options is not visible at ${width}px`);
+        else {
+          const bad = await options.evaluate((el) => {
+            const own = el.getBoundingClientRect();
+            const row = [...document.querySelectorAll('[data-tour="toolbar-menus"] button, [data-tour="view-switcher"], button')].filter((b) => {
+              const r = b.getBoundingClientRect();
+              return b !== el && r.width > 0 && r.top < own.bottom && r.bottom > own.top && !el.contains(b) && !b.contains(el);
+            });
+            const hit = row.find((b) => {
+              const r = b.getBoundingClientRect();
+              return r.left < own.right - 1 && r.right > own.left + 1;
+            });
+            return own.right > innerWidth ? "runs off the page" : hit ? `overlaps "${hit.textContent.trim()}"` : null;
+          });
+          if (bad) errs.push(`FAIL Options ${bad} at ${width}px`);
+          const cut = await page.locator('[data-tour="toolbar-menus"] .truncate').first().evaluate((e) => e.scrollWidth > e.clientWidth);
+          if (cut) errs.push(`FAIL the output picker's label is cut off at ${width}px`);
+        }
+        if (process.env.SMOKE_SHOTS) await page.screenshot({ path: `${process.env.SMOKE_SHOTS}/w${width}.png` });
+        await page.context().close();
+      }));
+    }),
+  ]);
+  return errs;
+}
+
 const t0 = Date.now();
 const xml = readFileSync(join(OUT, "sitemap.xml"), "utf8");
 const routes = [...new Set([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname).concat("/playground"))];
@@ -150,6 +234,7 @@ await Promise.all(
 );
 failures.push(...(await checkCurlLink(browser, base, "JSON", {})));
 failures.push(...(await checkCurlLink(browser, base, "TypeScript", { activeOperation: "generateTypes", typeLanguage: "typescript" })));
+failures.push(...(await checkWorkspace(browser, base)));
 await browser.close();
 server.close();
 
