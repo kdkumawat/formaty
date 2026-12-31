@@ -75,9 +75,9 @@ describe("generateSql", () => {
   it("inserts a repeated nested object once", () => {
     const author = { id: "u1", name: "Ann" };
     const sql = generateSql([{ id: 1, author }, { id: 2, author }], { dialect: "mysql" });
-    expect(sql.match(/INSERT INTO author/g)).toHaveLength(1);
-    expect(sql).toContain("id VARCHAR(255) PRIMARY KEY");
-    expect(sql).toContain("author_id VARCHAR(255)");
+    expect(sql.match(/INSERT INTO `author`/g)).toHaveLength(1);
+    expect(sql).toContain("`id` VARCHAR(255) PRIMARY KEY");
+    expect(sql).toContain("`author_id` VARCHAR(255)");
   });
 
   it("creates columns that only appear in later rows", () => {
@@ -114,5 +114,31 @@ describe("generateSql", () => {
 
   it("escapes backslashes for MySQL", () => {
     expect(generateSql({ path: "C:\\new" }, { dialect: "mysql" })).toContain("'C:\\\\new'");
+  });
+});
+
+describe("generateSql: MySQL keys and mixed fields", () => {
+  it("numbers the rows when MySQL would see two ids as one, or could not store one", () => {
+    const rows = [{ id: "aB1" }, { id: "ab1" }];
+    expect(generateSql(rows, { dialect: "mysql" })).toContain("VALUES ('ab1', 2)");
+    expect(generateSql(rows, { dialect: "postgres" })).toContain("VALUES ('ab1')");
+    expect(generateSql([{ id: "\u00E9" }, { id: "e" }], { dialect: "mysql" })).toContain("source_id");
+    expect(generateSql([{ id: "x".repeat(256) }], { dialect: "mysql" })).toContain("source_id");
+    expect(generateSql([{ id: "x".repeat(255) }], { dialect: "mysql" })).toContain("`id` VARCHAR(255) PRIMARY KEY");
+  });
+
+  it("quotes every MySQL name unless told not to", () => {
+    expect(generateSql({ id: 1, condition: "x" }, { dialect: "mysql" })).toContain("`condition` TEXT");
+    expect(generateSql({ id: 1, condition: "x" }, { dialect: "mysql", quoteStyle: "none" })).toContain("  condition TEXT");
+  });
+
+  it("keeps values of a field that is an object in some rows only", () => {
+    const sql = generateSql([{ id: 1, a: { x: 1 } }, { id: 2, a: 5 }, { id: 3, a: null }], { dialect: "postgres" });
+    expect(sql).toContain('"a_json" JSONB');
+    expect(sql).toContain("VALUES (1, '{\"x\":1}')");
+    expect(sql).toContain("VALUES (2, '5')");
+    expect(sql).toContain("VALUES (3, NULL)");
+    expect(generateSql({ id: 1, a: [{ x: 1 }, "lost"] }, { dialect: "sqlite" })).toContain("'[{\"x\":1},\"lost\"]'");
+    expect(generateSql({ id: 1, a: [null, { x: 1 }, { x: 2 }] }, { dialect: "sqlite" })).toContain("CREATE TABLE a (");
   });
 });

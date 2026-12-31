@@ -399,6 +399,10 @@ class YamlNumber {
   constructor(readonly digits: string) {}
 }
 
+/** YAML 1.1 readers such as PyYAML only see a number in 1e3 when it is written 1.0e+3. */
+const yamlDigits = (digits: string): string =>
+  digits.replace(/^(-?\d+)(\.\d+)?[eE]([-+]?)(\d+)$/, (_m, int: string, fraction: string | undefined, sign: string, exponent: string) => `${int}${fraction ?? ".0"}e${sign || "+"}${exponent}`);
+
 /** Decimal numbers whose digits a double would change; hex, .inf and 1_000 keep their YAML meaning. */
 const keepDigits = (type: yaml.Type): yaml.Type =>
   Object.assign(Object.create(yaml.Type.prototype) as yaml.Type, type, {
@@ -414,7 +418,7 @@ const YAML_WRITE = yaml.DEFAULT_SCHEMA.extend({
       kind: "scalar",
       resolve: () => false,
       instanceOf: YamlNumber,
-      represent: (n) => (n as YamlNumber).digits,
+      represent: (n) => yamlDigits((n as YamlNumber).digits),
     }),
   ],
 });
@@ -432,7 +436,8 @@ function unmarkKeys(root: JsonValue): void {
       for (const [k] of entries) delete value[k];
       for (const [k, v] of entries) value[isExactNumber(k) ? exactDigits(k) : k] = v;
     }
-    stack.push(...Object.values(value));
+    // One at a time: spreading a long list into push() overflows the stack.
+    for (const child of Object.values(value)) stack.push(child);
   }
 }
 

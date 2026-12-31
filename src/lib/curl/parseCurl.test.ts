@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { executeCurlDetailed, parseCurl } from "./parseCurl";
+import { headersNotSent, executeCurlDetailed, parseCurl } from "./parseCurl";
 
 describe("parseCurl", () => {
   it("reads a Chrome 'Copy as cURL' command", () => {
@@ -82,5 +82,36 @@ describe("parseCurl", () => {
     const p = parseCurl(`curl -X GET https://x.io/_search -d '{"size":1}'`);
     expect(p).toMatchObject({ method: "GET", body: '{"size":1}' });
     await expect(executeCurlDetailed(p)).rejects.toThrow("Browsers can't send a body with a GET request");
+  });
+});
+
+describe("parseCurl: shells, files and several requests", () => {
+  it("decodes byte escapes as UTF-8", () => {
+    expect(parseCurl(String.raw`curl https://x.com -d $'caf\xc3\xa9 \360\237\230\200 \u00e9 \\x41'`).body).toBe("caf\u00E9 \u{1f600} \u00E9 \\x41");
+  });
+
+  it("ends at an unquoted ; | or && but keeps them inside quotes", () => {
+    expect(parseCurl("curl https://x.com/a; echo hi").url).toBe("https://x.com/a");
+    expect(parseCurl("curl https://x.com/a|jq .").url).toBe("https://x.com/a");
+    expect(parseCurl("curl https://x.com/a&& curl https://y.com").url).toBe("https://x.com/a");
+    expect(parseCurl("curl https://x.com/a?b=1&c=2").url).toBe("https://x.com/a?b=1&c=2");
+    const quoted = parseCurl("curl 'https://x.com/a;b|c' -H 'Accept: a;q=1' -b \"x=1; y=2\"; date");
+    expect(quoted).toMatchObject({ url: "https://x.com/a;b|c", headers: { Accept: "a;q=1", Cookie: "x=1; y=2" } });
+  });
+
+  it("adds --url-query to the address", () => {
+    expect(parseCurl("curl https://x.com/a#f --url-query 'q=a b' --url-query +raw=%20").url).toBe("https://x.com/a?q=a%20b&raw=%20#f");
+    expect(parseCurl("curl -G https://x.com?z=1 --url-query a=1 -d b=2").url).toBe("https://x.com?z=1&a=1&b=2");
+  });
+
+  it("refuses what it can't represent", () => {
+    expect(() => parseCurl("curl https://a.com -d x=1 --next https://b.com -d y=2")).toThrow(/not supported yet/);
+    expect(() => parseCurl("curl https://a.com -H @h.txt")).toThrow(/reads from a file/);
+    expect(() => parseCurl("curl https://a.com -b jar.txt")).toThrow(/reads from a file/);
+    expect(parseCurl("curl https://a.com -b ''").headers).toEqual({});
+  });
+
+  it("names the headers a browser will not send", () => {
+    expect(headersNotSent(parseCurl("curl https://a.com -b a=1 -e https://b.com -A me -H 'sec-fetch-mode: cors'"))).toEqual(["Cookie", "Referer"]);
   });
 });

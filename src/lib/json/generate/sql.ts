@@ -5,7 +5,7 @@ import { collectInterfaces } from "./types";
 
 export type SqlDialect = "sqlite" | "postgres" | "mysql";
 
-/** Words that break an unquoted CREATE TABLE in SQLite or MySQL and turn up as JSON keys. */
+/** Words that break an unquoted CREATE TABLE in SQLite and turn up as JSON keys. PostgreSQL and MySQL names are always quoted. */
 const RESERVED = new Set(
   ("add all alter and as between by case check column constraint create cross current_date current_time " +
     "current_timestamp database default delete desc describe distinct drop else exists explain false for foreign " +
@@ -22,6 +22,39 @@ const isLongInteger = (v: unknown): v is ExactNumber => {
   const n = BigInt(exactDigits(v));
   return n <= MAX_BIGINT && n >= -MAX_BIGINT;
 };
+
+type Row = Record<string, JsonValue>;
+const isRecord = (v: JsonValue | undefined): v is Row => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Sample rows for type inference in which a field that holds records in some places and plain values in
+ * others becomes a list of unknown, which gets one JSON column. A nested table would lose the plain values.
+ */
+function jsonForMixed(rows: Row[]): Row[] {
+  const out = rows.map((row) => new Map(Object.entries(row)));
+  for (const key of new Set(rows.flatMap((row) => Object.keys(row)))) {
+    const holders = out.filter((row) => row.get(key) !== undefined && row.get(key) !== null);
+    const values = holders.map((row) => row.get(key)!);
+    const items = values.flatMap((v) => (Array.isArray(v) ? v : [])).filter((v) => v !== null);
+    if (values.every(isRecord)) {
+      const nested = jsonForMixed(values);
+      holders.forEach((row, i) => row.set(key, nested[i]));
+    } else if (items.some(isRecord) && values.every(Array.isArray) && items.every(isRecord)) {
+      const nested = jsonForMixed(items);
+      let next = 0;
+      holders.forEach((row, i) => {
+        const count = (values[i] as JsonValue[]).filter((v) => v !== null).length;
+        row.set(key, nested.slice(next, (next += count)));
+      });
+    } else if (items.some(isRecord) || values.some(isRecord)) {
+      holders.forEach((row) => row.set(key, []));
+    }
+  }
+  return out.map((row) => Object.fromEntries(row));
+}
+
+/** MySQL's default collation ignores case, accents and trailing spaces, so 'aB1' and 'ab1' are the same key. */
+const mysqlKey = (id: string) => id.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().trimEnd();
 
 export interface SqlGenerateOptions {
   dialect: SqlDialect;
@@ -57,9 +90,9 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
   const quoteIdent = (name: string): string => {
     if (options.quoteStyle === "backtick") return `\`${name}\``;
     if (options.quoteStyle === "double" || dialect === "postgres") return `"${name}"`;
-    if (options.quoteStyle !== "none" && (RESERVED.has(name) || /^\d/.test(name))) {
-      return dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-    }
+    if (options.quoteStyle === "none") return name;
+    if (dialect === "mysql") return `\`${name}\``;
+    if (RESERVED.has(name) || /^\d/.test(name)) return `"${name}"`;
     return name;
   };
   const qualify = (name: string): string => {
@@ -101,11 +134,9 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
   // One table per object shape. A root array is typed by all of its rows, so a column that only shows up
   // in a later row is still created.
   const rootName = "JsonData";
-  const isRecord = (v: JsonValue | undefined): v is Record<string, JsonValue> =>
-    !!v && typeof v === "object" && !Array.isArray(v);
   const data = exactOf(input);
   const roots = (Array.isArray(data) ? data : [data]).filter(isRecord);
-  const interfaces = roots.length ? collectInterfaces(plainNumbers(roots), rootName, false) : {};
+  const interfaces = roots.length ? collectInterfaces(jsonForMixed(plainNumbers(roots) as Row[]), rootName, false) : {};
 
   const entries = Object.entries(interfaces);
   if (!entries.length || !interfaces[rootName]) {
@@ -258,11 +289,14 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
     const allInts = seen.every(({ id }) =>
       isLongInteger(id) ? !exactDigits(id).startsWith("-") : Number.isSafeInteger(id) && (id as number) > 0,
     );
-    const allText = seen.every(({ id }) => typeof id === "string" && id !== "" && !isExactNumber(id));
+    const allText = seen.every(
+      ({ id }) => typeof id === "string" && id !== "" && !isExactNumber(id) && (dialect !== "mysql" || [...id].length <= 255),
+    );
     const byId = new Map<JsonValue | undefined, string>();
     const unique = seen.every(({ id, json }) => {
-      const before = byId.get(id);
-      byId.set(id, json);
+      const key = dialect === "mysql" && typeof id === "string" ? mysqlKey(id) : id;
+      const before = byId.get(key);
+      byId.set(key, json);
       return before === undefined || (nestedTypes.has(typeName) && before === json);
     });
     if ((allInts || allText) && unique) {

@@ -40,6 +40,7 @@ import {
   exactOf,
   flattenJson,
   generateOpenApiSpec,
+  parseJsonExact,
   parseJsonInput,
   plainNumbers,
   toCsv,
@@ -2397,13 +2398,13 @@ export function WorkspaceContent({
       try {
         if (side === "left" || side === "both") {
           if (left.trim()) {
-            left = formatJson(parseJsonInput(left), { indentation: formatOptions.indentation, sortKeys });
+            left = formatJson(parseJsonExact(left), { indentation: formatOptions.indentation, sortKeys });
             ok = true;
           }
         }
         if (side === "right" || side === "both") {
           if (right.trim()) {
-            right = formatJson(parseJsonInput(right), { indentation: formatOptions.indentation, sortKeys });
+            right = formatJson(parseJsonExact(right), { indentation: formatOptions.indentation, sortKeys });
             ok = true;
           }
         }
@@ -2892,7 +2893,7 @@ export function WorkspaceContent({
         let data: JsonValue | null = parsedOutput;
         if (data == null) {
           try {
-            data = parseJsonInput(raw);
+            data = parseJsonExact(raw);
           } catch {
             data = null;
           }
@@ -4477,6 +4478,11 @@ export function WorkspaceContent({
                       {curlMeta.headers["content-type"] && (
                         <span className="hidden truncate font-mono text-[13px] text-[var(--workspace-text-muted)] sm:inline">
                           {curlMeta.headers["content-type"]}
+                        </span>
+                      )}
+                      {curlMeta.notSent.length > 0 && (
+                        <span className="text-[13px] text-[var(--workspace-text)]">
+                          Sent without {curlMeta.notSent.join(", ")}: browsers don&apos;t allow it
                         </span>
                       )}
                       <span className="ml-auto text-[13px] text-[var(--workspace-text-muted)]">Response</span>

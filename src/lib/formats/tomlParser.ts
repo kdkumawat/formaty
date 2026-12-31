@@ -2,6 +2,7 @@ import TOML from "@iarna/toml";
 import type { FormatAdapter } from "./types";
 import type { JsonValue } from "@/lib/json/core";
 import { exactOf, mapExactNumbers, markNumber, plainNumbers } from "@/lib/json/exactNumbers";
+import { minifyJsonIter } from "@/lib/json/streaming";
 
 const tomlValueToJson = (obj: unknown): JsonValue => {
   if (obj === null || obj === undefined) return null;
@@ -23,20 +24,23 @@ const stripDigitSeparators = (toml: string) =>
   toml.replace(DIGIT_SEPARATORS, (m, str) => str ?? m.replaceAll("_", ""));
 
 /**
- * TOML.stringify only takes real numbers, so digits it would change go in as i.7182818284 and are put
- * back afterwards. Integers go in as BigInt, which it prints in full.
+ * TOML.stringify only takes real numbers, so digits it would change go in as i.71828 and are put back
+ * afterwards. The fraction is one the document doesn't contain. Integers go in as BigInt, which it prints in full.
  */
-const STAND_IN = /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*')|(?<![\w.])(\d+)\.7182818284(?!\d)/g;
-
 function writeToml(data: JsonValue): string {
   const kept: string[] = [];
+  const text = minifyJsonIter(data);
+  let fraction = 71828;
+  while (fraction % 10 === 0 || text.includes(`.${fraction}`)) fraction++;
   const value = mapExactNumbers(data, (digits) =>
-    /^-?[1-9]\d*$/.test(digits) ? BigInt(digits) : Number(`${kept.push(digits)}.7182818284`),
+    /^-?[1-9]\d*$/.test(digits) ? BigInt(digits) : Number(`${kept.push(digits)}.${fraction}`),
   );
   const obj = Array.isArray(value) ? { data: value } : (value as Record<string, unknown>);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = stripDigitSeparators(TOML.stringify(obj as any));
-  return kept.length ? out.replace(STAND_IN, (m, str, n) => str ?? kept[Number(n) - 1] ?? m) : out;
+  if (!kept.length) return out;
+  const standIn = new RegExp(`("""[\\s\\S]*?"""|'''[\\s\\S]*?'''|"(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*')|(?<![\\w.])(\\d+)\\.${fraction}(?!\\d)`, "g");
+  return out.replace(standIn, (m, str, n) => str ?? kept[Number(n) - 1] ?? m);
 }
 
 const parseToml = (input: string): JsonValue => tomlValueToJson(TOML.parse(input));

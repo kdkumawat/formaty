@@ -214,6 +214,24 @@ export function generateTypes(
 
   const entries = Object.entries(interfaces);
 
+  /**
+   * The fields with an `id` that is a valid identifier: `soap:Body` is soap_Body. `alias` is the original key as
+   * a quoted string, set only when the id differs from it.
+   */
+  const fieldNames = (fields: InterfaceField[]): Array<InterfaceField & { id: string; alias?: string }> => {
+    const valid = language === "protobuf" ? /^[A-Za-z_]\w*$/ : /^[\p{L}_][\p{L}\p{N}_]*$/u;
+    const used = new Set(fields.map((f) => f.name).filter((name) => valid.test(name)));
+    return fields.map((f) => {
+      if (valid.test(f.name)) return { ...f, id: f.name };
+      const base = f.name.replace(language === "protobuf" ? /\W+/g : /[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "");
+      const start = valid.test(base) ? base : base ? `field_${base}` : "field";
+      let id = start;
+      for (let n = 2; used.has(id); n++) id = `${start}_${n}`;
+      used.add(id);
+      return { ...f, id, alias: JSON.stringify(f.name) };
+    });
+  };
+
   if (language === "sql") {
     return generateSql(input, { dialect: "sqlite" });
   }
@@ -246,7 +264,7 @@ export function generateTypes(
         ([name, fields]) =>
           `class ${name}(BaseModel):\n${
             fields.length
-              ? fields.map((f) => `    ${f.name}: ${mapType(f.type)}`).join("\n")
+              ? fieldNames(fields).map((f) => `    ${f.id}: ${mapType(f.type)}${f.alias ? ` = Field(alias=${f.alias})` : ""}`).join("\n")
               : "    pass"
           }`,
       )
@@ -257,8 +275,8 @@ export function generateTypes(
     return entries
       .map(
         ([name, fields]) =>
-          `public class ${name} {\n${fields
-            .map((f) => `  public ${mapType(f.type)} ${f.name};`)
+          `public class ${name} {\n${fieldNames(fields)
+            .map((f) => `  public ${mapType(f.type)} ${f.id};${f.alias ? ` // ${f.alias}` : ""}`)
             .join("\n")}\n}`,
       )
       .join("\n\n");
@@ -279,8 +297,8 @@ export function generateTypes(
     return `from dataclasses import dataclass\n\n${entries
       .map(
         ([name, fields]) =>
-          `@dataclass\nclass ${name}:\n${fields
-            .map((f) => `    ${f.name}: ${mapType(f.type)}`)
+          `@dataclass\nclass ${name}:\n${fieldNames(fields)
+            .map((f) => `    ${f.id}: ${mapType(f.type)}${f.alias ? `  # ${f.alias}` : ""}`)
             .join("\n")}`,
       )
       .join("\n\n")}`;
@@ -301,8 +319,8 @@ export function generateTypes(
     return `syntax = "proto3";\n\n${entries
       .map(
         ([name, fields]) =>
-          `message ${name} {\n${fields
-            .map((f, idx) => `  ${mapType(f.type)} ${f.name} = ${idx + 1};`)
+          `message ${name} {\n${fieldNames(fields)
+            .map((f, idx) => `  ${mapType(f.type)} ${f.id} = ${idx + 1}${f.alias ? ` [json_name = ${f.alias}]` : ""};`)
             .join("\n")}\n}`,
       )
       .join("\n\n")}`;
@@ -312,20 +330,25 @@ export function generateTypes(
     return entries
       .map(
         ([name, fields]) =>
-          `data class ${name}(\n${fields
-            .map((f, idx) => `    val ${f.name}: ${mapType(f.type)}${idx < fields.length - 1 ? "," : ""}`)
+          `data class ${name}(\n${fieldNames(fields)
+            .map((f, idx) => `    val ${f.id}: ${mapType(f.type)}${idx < fields.length - 1 ? "," : ""}${f.alias ? ` // ${f.alias}` : ""}`)
             .join("\n")}\n)`,
       )
       .join("\n\n");
   }
 
   if (language === "swift") {
+    // Swift needs every field listed once one of them is renamed.
+    const codingKeys = (fields: ReturnType<typeof fieldNames>): string =>
+      fields.some((f) => f.alias)
+        ? `\n\n    enum CodingKeys: String, CodingKey {\n${fields.map((f) => `        case ${f.id}${f.alias ? ` = ${f.alias}` : ""}`).join("\n")}\n    }`
+        : "";
     return entries
       .map(
         ([name, fields]) =>
-          `struct ${name}: Codable {\n${fields
-            .map((f) => `    let ${f.name}: ${mapType(f.type)}`)
-            .join("\n")}\n}`,
+          `struct ${name}: Codable {\n${fieldNames(fields)
+            .map((f) => `    let ${f.id}: ${mapType(f.type)}`)
+            .join("\n")}${codingKeys(fieldNames(fields))}\n}`,
       )
       .join("\n\n");
   }
@@ -334,8 +357,8 @@ export function generateTypes(
     return `use serde::{Deserialize, Serialize};\n\n${entries
       .map(
         ([name, fields]) =>
-          `#[derive(Debug, Serialize, Deserialize)]\nstruct ${name} {\n${fields
-            .map((f) => `    ${f.name}: ${mapType(f.type)},`)
+          `#[derive(Debug, Serialize, Deserialize)]\nstruct ${name} {\n${fieldNames(fields)
+            .map((f) => `${f.alias ? `    #[serde(rename = ${f.alias})]\n` : ""}    ${f.id}: ${mapType(f.type)},`)
             .join("\n")}\n}`,
       )
       .join("\n\n")}`;

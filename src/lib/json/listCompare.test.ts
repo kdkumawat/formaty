@@ -816,3 +816,12 @@ describe("numbers a double can't hold", () => {
     expect(sortListText(`${B}\n${A}`, base, "numeric-desc")).toBe(`${A}\n${B}`);
   });
 });
+
+describe("one value, several spellings", () => {
+  it("matches long numbers written as decimals or exponents", () => {
+    const opts = { ...base, numericNormalize: true };
+    expect(compareLists("1234567890123456789\n1e21\n0.12345678901234567890", "1234567890123456789.0\n1000000000000000000000\n1234567890.1234567890e-10", opts).stats)
+      .toMatchObject({ common: 3, leftOnly: 0, rightOnly: 0 });
+    expect(parseListText("[1234567890123456789.0, 1e21, 1e60, 12345678901234567890.5]", base)).toEqual(["1234567890123456789", "1000000000000000000000", "1e+60", "12345678901234567890.5"]);
+  });
+});

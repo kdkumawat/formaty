@@ -1,6 +1,7 @@
 import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
 import { getAdapter, parseInput, parseInputExact, stringifyOutput, type FormatKind } from "@/lib/formats";
+import { previewOutput } from "@/components/palette/preview";
 import { dispatch } from "@/workers/json.worker";
 import {
   deduplicateArraysDeep,
@@ -10,6 +11,7 @@ import {
   generateSql,
   generateTypes,
   minifyJson,
+  parseJsonExact,
   parseJsonInput,
   sortArraysDeep,
   sortKeysDeep,
@@ -135,5 +137,32 @@ describe("SQL with long numbers", () => {
     expect(sql).toContain("VALUES (1234567890123456789, 1234567890123456788, 1.10)");
     expect(sql).toContain(`VALUES ('x', 1234567890123456789, 1)`);
     expect(sql).toContain('"json_data_id" BIGINT');
+  });
+});
+
+describe("large and unusual documents", () => {
+  it("reads YAML lists of hundreds of thousands of items", () => {
+    const text = Array.from({ length: 200_000 }, (_, i) => "- " + i).join("\n");
+    expect((parseInput(text, "yaml") as JsonValue[]).length).toBe(200_000);
+  });
+
+  it("reads a string with millions of escapes next to a long id", () => {
+    const text = '{"id":1234567890123456789,"b":"' + '\\"a'.repeat(3_000_000) + '\\\\"}';
+    const out = minifyJson(parseJsonInput(text));
+    expect(out === text).toBe(true);
+  });
+
+  it("never swaps a TOML value for another one", () => {
+    expect(convert('{"a":1.7182818284,"b":2.50,"c":1.71828,"d":3.71829}', "json", "toml")).toBe("a = 1.7182818284\nb = 2.50\nc = 1.71828\nd = 3.71829\n");
+  });
+
+  it("writes exponents in YAML so that every reader sees a number", () => {
+    expect(convert('{"a":1e3,"b":-1.50E-7,"c":"1e3"}', "json", "yaml")).toBe("a: 1.0e+3\nb: -1.50e-7\nc: '1e3'\n");
+    expect(parseInput("a: 1.0e+3\n", "yaml")).toEqual({ a: 1000 });
+  });
+
+  it("keeps a document that is one number exact for writers", () => {
+    expect(formatJson(parseJsonExact("1234567890123456789"))).toBe("1234567890123456789");
+    expect(previewOutput("1234567890123456789", "json", "fmt:json")?.code).toBe("1234567890123456789");
   });
 });

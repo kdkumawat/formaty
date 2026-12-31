@@ -30,13 +30,16 @@ const ANSI_ESCAPES: Record<string, string> = {
 /** Decode the inside of a bash `$'...'` string (Chrome's "Copy as cURL" uses it for bodies with quotes or line breaks). */
 function decodeAnsiC(s: string): string {
   return s.replace(
-    /\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|([0-7]{1,3})|([\s\S]))/g,
-    (_m, u?: string, U?: string, x?: string, oct?: string, ch?: string) => {
+    /((?:\\x[0-9a-fA-F]{1,2}|\\[0-7]{1,3})+)|\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([\s\S]))/g,
+    (_m, bytes?: string, u?: string, U?: string, ch?: string) => {
+      // \x and octal escapes are bytes: a run of them is UTF-8 text.
+      if (bytes) {
+        const codes = bytes.split("\\").slice(1).map((b) => (b[0] === "x" ? parseInt(b.slice(1), 16) : parseInt(b, 8) & 0xff));
+        return new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(codes));
+      }
       // fromCharCode, not fromCodePoint: Chrome writes emoji as two \u surrogates.
       if (u) return String.fromCharCode(parseInt(u, 16));
       if (U) return parseInt(U, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(U, 16)) : "";
-      if (x) return String.fromCharCode(parseInt(x, 16));
-      if (oct) return String.fromCharCode(parseInt(oct, 8));
       return ANSI_ESCAPES[ch!] ?? ch!;
     },
   );
@@ -45,17 +48,19 @@ function decodeAnsiC(s: string): string {
 /** Whitespace between words, including a backslash line continuation. */
 const GAP = /(?:\s|\\[ \t]*\r?\n)+/y;
 
-const SHELL_OPERATORS = new Set(["|", "||", "&", "&&", ";", ">", ">>", "2>", "2>&1", "<"]);
+const SHELL_OPERATORS = new Set(["&", ">", ">>", "2>", "2>&1", "<"]);
 
 /**
  * Split a command into words the way a POSIX shell does: adjacent quoted and bare parts join into one
- * word ('it'\''s' is it's), single quotes are literal, and a pipe or redirect ends the command.
+ * word ('it'\''s' is it's), single quotes are literal, and a pipe, `;`, `&&` or redirect ends the command. A
+ * single `&` inside a word stays: people paste URLs without quoting them.
  */
 function tokenizeCurl(cmd: string): string[] {
   const args: string[] = [];
   const n = cmd.length;
   let i = 0;
-  while (i < n) {
+  let ended = false;
+  while (i < n && !ended) {
     GAP.lastIndex = i;
     if (GAP.test(cmd)) {
       i = GAP.lastIndex;
@@ -87,13 +92,16 @@ function tokenizeCurl(cmd: string): string[] {
         if (GAP.test(cmd)) break;
         word += cmd[i + 1] ?? "";
         i += 2;
+      } else if (c === ";" || c === "|" || (c === "&" && cmd[i + 1] === "&")) {
+        ended = true;
+        break;
       } else {
         word += c;
         i++;
       }
     }
     if (!quoted && SHELL_OPERATORS.has(word)) break;
-    args.push(word);
+    if (word || quoted) args.push(word);
   }
   return args;
 }
@@ -129,17 +137,17 @@ function fileError(option: string, value: string): Error {
 }
 
 /** --data-urlencode takes `content`, `=content` or `name=content`; `@file` and `name@file` read a file. */
-function urlencodeData(value: string): string {
+function urlencodeData(value: string, option = "--data-urlencode"): string {
   const m = /^([^=@]*)([=@])([\s\S]*)$/.exec(value);
   if (!m) return encodeValue(value);
-  if (m[2] === "@") throw fileError("--data-urlencode", value);
+  if (m[2] === "@") throw fileError(option, value);
   return m[1] ? `${m[1]}=${encodeValue(m[3])}` : encodeValue(m[3]);
 }
 
 /**
  * Parse a curl command into fetch-compatible params.
- * Supports: -X, -H, -d and the --data-* family, --json, -G, -I, -u, -b, -A, -e, --oauth2-bearer, --url.
- * Throws for requests that can't be represented (multipart forms, bodies read from a file) rather than
+ * Supports: -X, -H, -d and the --data-* family, --json, -G, -I, -u, -b, -A, -e, --oauth2-bearer, --url, --url-query.
+ * Throws for requests that can't be represented (multipart forms, anything read from a file, --next) rather than
  * returning a different request.
  */
 export function parseCurl(input: string): CurlParsed {
@@ -154,6 +162,7 @@ export function parseCurl(input: string): CurlParsed {
   let method: string | undefined;
   let body: string | undefined;
   let asQuery = false;
+  const urlQuery: string[] = [];
   let head = false;
   const headers: Record<string, string> = {};
   /** Headers switched off with `-H 'Name:'`, lowercased. */
@@ -186,6 +195,8 @@ export function parseCurl(input: string): CurlParsed {
       case "--head":
         head = true;
         return false;
+      case "--next":
+        throw new Error("Several requests in one command (--next) are not supported yet. Paste one request at a time.");
     }
     const v = value ?? "";
     switch (option) {
@@ -195,7 +206,12 @@ export function parseCurl(input: string): CurlParsed {
       case "--url":
         takeUrl(v);
         return true;
+      case "--url-query":
+        // Same forms as --data-urlencode, plus "+text" to add text as it is.
+        if (v) urlQuery.push(v.startsWith("+") ? v.slice(1) : urlencodeData(v, option));
+        return true;
       case "--header": {
+        if (v.startsWith("@")) throw fileError(option, v);
         const colon = v.indexOf(":");
         if (colon > 0) {
           const name = v.slice(0, colon).trim();
@@ -236,8 +252,9 @@ export function parseCurl(input: string): CurlParsed {
         if (v) defaults.push(["Authorization", `Bearer ${v}`]);
         return true;
       case "--cookie":
-        // Without "=" the value names a cookie file.
-        if (v.includes("=")) addHeader("Cookie", v);
+        // Without "=" the value names a cookie file; an empty one only switches cookies on.
+        if (v && !v.includes("=")) throw fileError(option, v);
+        if (v) addHeader("Cookie", v);
         return true;
       case "--user-agent":
         if (v) defaults.push(["User-Agent", v]);
@@ -277,9 +294,12 @@ export function parseCurl(input: string): CurlParsed {
   }
 
   if (asQuery && body !== undefined) {
-    const [, base, fragment] = /^([^#]*)(.*)$/.exec(url)!;
-    if (body) url = `${base}${base.includes("?") ? "&" : "?"}${body}${fragment}`;
+    if (body) urlQuery.push(body);
     body = undefined;
+  }
+  if (urlQuery.length) {
+    const [, base, fragment] = /^([^#]*)(.*)$/.exec(url)!;
+    url = `${base}${base.includes("?") ? "&" : "?"}${urlQuery.join("&")}${fragment}`;
   }
 
   for (const [name, value] of defaults) {
@@ -312,6 +332,16 @@ export interface CurlExecutionResult {
   timingMs: number;
   /** Effective request URL after redirects. */
   finalUrl: string;
+  /** Headers from the command that the browser refuses to send. */
+  notSent: string[];
+}
+
+/**
+ * Headers of the command that matter to a server but that browsers silently drop from `fetch`. The Sec-* and
+ * connection headers a browser's own "Copy as cURL" adds are dropped too, but the browser sets those itself.
+ */
+export function headersNotSent(parsed: CurlParsed): string[] {
+  return Object.keys(parsed.headers).filter((name) => /^(?:cookie|referer|origin|host)$/i.test(name));
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -358,6 +388,7 @@ export async function executeCurlDetailed(parsed: CurlParsed): Promise<CurlExecu
     size: new TextEncoder().encode(text).byteLength,
     timingMs,
     finalUrl: res.url || parsed.url,
+    notSent: headersNotSent(parsed),
   };
 }
 

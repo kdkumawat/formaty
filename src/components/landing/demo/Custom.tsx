@@ -5,6 +5,8 @@ import { Highlighted } from "@/components/Highlighted";
 import { InputActions, PaneHeader, ResultActions, Segmented, TextField } from "@/components/kit";
 import { InputErrorStrip } from "@/components/workspace/PaneHeaders";
 import { downloadText } from "@/components/compare/shared";
+import { parseExactJson } from "@/lib/json/exactNumbers";
+import { formatJsonIter } from "@/lib/json/streaming";
 import type { HighlightLang } from "@/lib/highlight";
 import type { WorkspaceState } from "@/lib/shareState";
 import { runCustom } from "../live/engines";
@@ -79,7 +81,7 @@ export default function Custom({
   };
   const pretty = (s: string) => {
     try {
-      return JSON.stringify(JSON.parse(s), null, 2);
+      return formatJsonIter(parseExactJson(s));
     } catch {
       return s;
     }

@@ -1,12 +1,12 @@
-import { parseInput, stringifyOutput, type FormatKind } from "@/lib/formats";
+import { parseInputExact, stringifyOutput, type FormatKind } from "@/lib/formats";
 import {
-  exactOf,
   flattenJson,
   formatJson,
   generateSql,
   generateTypes,
   inferJsonSchema,
   minifyJson,
+  plainNumbers,
   type JsonValue,
   type TypeTargetLanguage,
 } from "@/lib/json/core";
@@ -29,12 +29,13 @@ const CODE_LANG: Partial<Record<TypeTargetLanguage, HighlightLang>> = { sql: "sq
 export function previewOutput(input: string, inputFormat: FormatKind | "curl", target: string): CommandPreview | null {
   if (!input.trim() || inputFormat === "curl") return null;
   try {
-    const data = parseInput(input.slice(0, PREVIEW_MAX_INPUT), inputFormat) as JsonValue;
+    const exact: JsonValue = parseInputExact(input.slice(0, PREVIEW_MAX_INPUT), inputFormat);
+    const data = plainNumbers(exact);
     let code: string;
     let lang: HighlightLang;
     if (target.startsWith("fmt:")) {
       lang = target.slice(4) as FormatKind;
-      code = stringifyOutput(data, lang);
+      code = stringifyOutput(exact, lang);
     } else if (target.startsWith("type:")) {
       const t = target.slice(5) as TypeTargetLanguage;
       lang = CODE_LANG[t] ?? "code";
@@ -44,10 +45,10 @@ export function previewOutput(input: string, inputFormat: FormatKind | "curl", t
       code = JSON.stringify(inferJsonSchema(data), null, 2);
     } else if (target === "op:flatten") {
       lang = "json";
-      code = formatJson(flattenJson(exactOf(data)));
+      code = formatJson(flattenJson(exact));
     } else if (target === "op:minify") {
       lang = "json";
-      code = minifyJson(data);
+      code = minifyJson(exact);
     } else return null;
     const lines = code.split("\n");
     if (lines.length > PREVIEW_MAX_LINES) code = `${lines.slice(0, PREVIEW_MAX_LINES).join("\n")}\n…`;
