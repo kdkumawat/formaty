@@ -28,13 +28,29 @@ function inferTypeName(value: JsonValue, ints = false): string {
 }
 
 export function generateTypeScript(input: JsonValue, rootName = "JsonData"): string {
-  return tsInterfaces(input, rootName, false);
+  return Object.entries(collectInterfaces(input, rootName, false))
+    .map(([name, fields]) => {
+      const lines = fields.map((f) => `  ${/^[$A-Z_][0-9A-Z_$]*$/i.test(f.name) ? f.name : JSON.stringify(f.name)}: ${f.type};`);
+      return [`export interface ${name} {`, ...lines, "}"].join("\n");
+    })
+    .join("\n\n");
 }
 
-/** `ints` keeps whole numbers as a distinct "integer" kind for the typed-language mappers. */
-function tsInterfaces(input: JsonValue, rootName: string, ints: boolean): string {
-  const lines: string[] = [];
-  const emitted = new Set<string>();
+export interface InterfaceField {
+  name: string;
+  type: string;
+}
+
+/**
+ * One entry per object shape found in the sample, nested shapes first.
+ * `ints` keeps whole numbers as a distinct "integer" kind for the typed-language mappers.
+ */
+export function collectInterfaces(
+  input: JsonValue,
+  rootName: string,
+  ints: boolean,
+): Record<string, InterfaceField[]> {
+  const interfaces: Record<string, InterfaceField[]> = {};
   const usedTypeNames = new Set<string>([rootName]);
 
   const typeNameFromKey = (key: string): string => {
@@ -53,38 +69,31 @@ function tsInterfaces(input: JsonValue, rootName: string, ints: boolean): string
   };
 
   const walk = (value: JsonValue, name: string) => {
-    if (!value || typeof value !== "object" || Array.isArray(value) || emitted.has(name)) return;
+    if (!value || typeof value !== "object" || Array.isArray(value) || interfaces[name]) return;
 
-    const fieldLines: string[] = [];
+    const fields: InterfaceField[] = [];
     Object.entries(value as Record<string, JsonValue>).forEach(([key, nested]) => {
-      const fieldName = /^[$A-Z_][0-9A-Z_$]*$/i.test(key) ? key : `"${key}"`;
       if (nested && typeof nested === "object" && !Array.isArray(nested)) {
         const childName = typeNameFromKey(key);
         walk(nested, childName);
-        fieldLines.push(`  ${fieldName}: ${childName};`);
+        fields.push({ name: key, type: childName });
       } else if (Array.isArray(nested) && nested[0] && typeof nested[0] === "object") {
         const childName = typeNameFromKey(key);
         walk(mergeSamples(nested), childName);
-        fieldLines.push(`  ${fieldName}: ${childName}[];`);
+        fields.push({ name: key, type: `${childName}[]` });
       } else {
-        fieldLines.push(`  ${fieldName}: ${inferTypeName(nested, ints)};`);
+        fields.push({ name: key, type: inferTypeName(nested, ints) });
       }
     });
 
-    emitted.add(name);
-    lines.push(`export interface ${name} {`);
-    fieldLines.forEach((field) => {
-      lines.push(field);
-    });
-    lines.push("}");
-    lines.push("");
+    interfaces[name] = fields;
   };
 
   // A root array of records (an API list response) is typed by its first record, like nested arrays.
   const root =
     Array.isArray(input) && input[0] && typeof input[0] === "object" ? mergeSamples(input) : input;
   walk(root, rootName);
-  return lines.join("\n").trim();
+  return interfaces;
 }
 
 export function generateTypes(
@@ -96,27 +105,7 @@ export function generateTypes(
     return generateTypeScript(input, rootName);
   }
 
-  const lines = tsInterfaces(input, rootName, true).split("\n");
-  const interfaces: Record<string, Array<{ name: string; type: string }>> = {};
-  let current: string | null = null;
-
-  lines.forEach((line) => {
-    const start = line.match(/^export interface (\w+) \{$/);
-    if (start) {
-      current = start[1];
-      interfaces[current] = [];
-      return;
-    }
-    if (line.trim() === "}") {
-      current = null;
-      return;
-    }
-    if (!current) return;
-    const field = line.trim().match(/^"?([^":]+)"?: (.+);$/);
-    if (field) {
-      interfaces[current].push({ name: field[1], type: field[2] });
-    }
-  });
+  const interfaces = collectInterfaces(input, rootName, true);
 
   const mapType = (type: string): string => {
     if (language === "zod") {

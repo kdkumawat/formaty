@@ -780,3 +780,39 @@ describe("one item per line with trailing separators", () => {
     expect(detectListDelimiter("Smith, John\nDoe, Jane")).toBe("newline");
   });
 });
+
+describe("numbers a double can't hold", () => {
+  const A = "1234567890123456789";
+  const B = "1234567890123456788";
+  const item = (value: string): ListItem => ({ value, key: value, count: 1 });
+
+  it("tells long ids in JSON arrays apart and shows their digits", () => {
+    const r = compareLists(`[${A}, 5]`, `[${B}, 5]`, base);
+    expect(r.leftOnly.map((i) => i.value)).toEqual([A]);
+    expect(r.rightOnly.map((i) => i.value)).toEqual([B]);
+    expect(r.common.map((i) => i.value)).toEqual(["5"]);
+    expect(parseListText(`[{"id":${A}}, [${B}], "${A}", null, true]`, base)).toEqual([`{"id":${A}}`, `[${B}]`, A, "true"]);
+    expect(analyzeSingleList(`[${A},${B},${A}]`, base).duplicates).toMatchObject([{ value: A, count: 2 }]);
+    // Matches the same id pasted one per line.
+    expect(compareLists(`[${A}]`, A, base).stats).toMatchObject({ common: 1, leftOnly: 0, rightOnly: 0 });
+  });
+
+  it("still matches one value written two ways", () => {
+    expect(parseListText('[1.10, 1.0, 1e3, -0, {"a":2.50}]', base)).toEqual(["1.1", "1", "1000", "0", '{"a":2.5}']);
+  });
+
+  it("keeps long ids apart when 01 and 1 are treated as the same", () => {
+    const opts = { ...base, numericNormalize: true };
+    expect(compareLists(A, B, opts).stats.common).toBe(0);
+    expect(compareLists(`00${A}\n+7\n1.0\n-0`, `${A}\n7\n1\n0`, opts).stats).toMatchObject({ common: 4, leftOnly: 0, rightOnly: 0 });
+  });
+
+  it("writes and sorts long numbers exactly", () => {
+    const items = [item(A), item("007"), item("x"), item("100000000000000000000000")];
+    expect(formatListItems(items, "sql-in-unquoted")).toBe(`IN (${A}, 7, 'x', 100000000000000000000000)`);
+    expect(formatListItems(items, "json-array-numbers")).toBe(`[\n  ${A},\n  7,\n  "x",\n  100000000000000000000000\n]`);
+    expect(formatSqlClause([item(A)], { quote: "none" })).toBe(`id IN (${A})`);
+    expect(sortListText(`${A}\n${B}\n5`, base, "numeric-asc")).toBe(`5\n${B}\n${A}`);
+    expect(sortListText(`${B}\n${A}`, base, "numeric-desc")).toBe(`${A}\n${B}`);
+  });
+});

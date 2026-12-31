@@ -104,6 +104,8 @@ This is a lightweight local-first API debugging flow - not a Postman clone (no e
 
 ## Format Options
 
+Numbers are written back digit for digit: `1234567890123456789`, `1.10` and `1e3` are not rounded or shortened when formatting, sorting, minifying or converting. Compare tells long numbers apart by every digit, in documents and in lists, and document compare treats `1.10` and `1.1` as the same value. Queries compute with ordinary JavaScript numbers, so their results can still round.
+
 | Option | Description |
 |--------|-------------|
 | **Indent** | 0-10 spaces |

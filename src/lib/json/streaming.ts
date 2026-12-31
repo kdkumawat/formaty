@@ -16,6 +16,8 @@
  *  - `flattenJsonIter` — iterative stack-based flatten.
  */
 
+import { exactDigits, exactNumberKey, isExactNumber } from "./exactNumbers";
+
 /** Minimal `JsonValue` mirror for this module — avoid pulling core.ts here. */
 export type JsonValue =
   | string
@@ -63,7 +65,7 @@ export function stableStringify(value: JsonValue): string {
     if (!Number.isFinite(value)) return "null";
     return JSON.stringify(value);
   }
-  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "string") return isExactNumber(value) ? exactNumberKey(value) : JSON.stringify(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   if (Array.isArray(value)) {
     let out = "[";
@@ -93,7 +95,7 @@ export function getStableKey(value: JsonValue, cache: WeakMap<object, string>): 
   if (value === null) return "null";
   const t = typeof value;
   if (t === "number") return Number.isFinite(value as number) ? JSON.stringify(value) : "null";
-  if (t === "string") return JSON.stringify(value);
+  if (t === "string") return stableStringify(value);
   if (t === "boolean") return value ? "true" : "false";
   const ref = value as object;
   const cached = cache.get(ref);
@@ -214,7 +216,7 @@ function emitSeparator(
 
 function scalarString(v: JsonValue): string {
   if (v === null) return "null";
-  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "string") return isExactNumber(v) ? exactDigits(v) : JSON.stringify(v);
   if (typeof v === "number") return Number.isFinite(v) ? String(v) : "null";
   if (typeof v === "boolean") return v ? "true" : "false";
   return "null";
@@ -287,6 +289,13 @@ export function minifyJsonIter(root: JsonValue): string {
     stack.pop();
   }
   return sb.toString();
+}
+
+/** A value as the text of one table cell: nested values as JSON, null as nothing. */
+export function cellText(v: JsonValue | undefined): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "object") return minifyJsonIter(v);
+  return isExactNumber(v) ? exactDigits(v) : String(v);
 }
 
 /** Iterative CSV writer for a `JsonValue` (array of records expected). */

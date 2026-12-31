@@ -1,5 +1,7 @@
-import { parseJsonInput, type JsonValue } from "@/lib/json/core";
-import { detectFormat, parseInput } from "@/lib/formats";
+import { parseJsonExact, sortKeysDeep, type JsonValue } from "@/lib/json/core";
+import { detectFormat, parseInputExact } from "@/lib/formats";
+import { exactOf, isExactNumber, plainNumbers } from "./exactNumbers";
+import { cellText, minifyJsonIter, stableStringify } from "./streaming";
 
 export interface DiffOptions {
   /** Compare arrays as unordered sets/multisets instead of by index. */
@@ -43,24 +45,17 @@ const MAX_DIFF_ROWS = 2000;
 
 function printable(value: JsonValue | undefined): string {
   if (value === undefined) return "(missing)";
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
+  return value === null ? "null" : cellText(value);
 }
 
-/** Deterministic JSON serialization for order-insensitive array matching. */
-function canonicalJson(value: JsonValue): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const obj = value as Record<string, JsonValue>;
-  const keys = Object.keys(obj).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
-}
+/** Exact numbers are marked strings (see exactNumbers.ts), so a plain typeof is not enough. */
+const isNumber = (value: JsonValue | undefined) => typeof value === "number" || isExactNumber(value);
 
 function arrayKeyFor(item: JsonValue, key?: string): string | null {
   if (!key) return null;
   if (item && typeof item === "object" && !Array.isArray(item)) {
     const v = (item as Record<string, JsonValue>)[key];
-    if (v !== undefined) return `key:${canonicalJson(v)}`;
+    if (v !== undefined) return `key:${stableStringify(v)}`;
   }
   return null;
 }
@@ -83,6 +78,8 @@ function walk(
     return;
   }
   if (left === right) return;
+  // By value, digit for digit: long ids differ even when they round to the same double, 1.10 and 1.1 don't.
+  if (isNumber(left) && isNumber(right) && stableStringify(left!) === stableStringify(right!)) return;
 
   const leftIsObj = !!left && typeof left === "object";
   const rightIsObj = !!right && typeof right === "object";
@@ -109,33 +106,35 @@ function walk(
     if (opts.ignoreArrayOrder) {
       const rightRemaining = new Map<string, { item: JsonValue; count: number }>();
       for (const item of ra) {
-        const key = arrayKeyFor(item, opts.arrayKey) ?? canonicalJson(item);
+        const key = arrayKeyFor(item, opts.arrayKey) ?? stableStringify(item);
         const rec = rightRemaining.get(key);
         if (rec) rec.count++;
         else rightRemaining.set(key, { item, count: 1 });
       }
-      const label = (item: JsonValue, key: string): string =>
+      const short = (text: string) => (text.length > 24 ? `${text.slice(0, 24)}…` : text);
+      const keyText = (id: JsonValue | undefined) => (id === null || id === undefined ? String(id) : cellText(id));
+      const label = (item: JsonValue): string =>
         opts.arrayKey && item && typeof item === "object" && !Array.isArray(item)
-          ? `${path}[${opts.arrayKey}=${(item as Record<string, JsonValue>)[opts.arrayKey]}]`
-          : `${path}[${key.length > 24 ? `${key.slice(0, 24)}…` : key}]`;
+          ? `${path}[${opts.arrayKey}=${keyText((item as Record<string, JsonValue>)[opts.arrayKey])}]`
+          : `${path}[${short(minifyJsonIter(sortKeysDeep(item)))}]`;
       for (const item of la) {
         if (out.length >= MAX_DIFF_ROWS) return;
-        const key = arrayKeyFor(item, opts.arrayKey) ?? canonicalJson(item);
+        const key = arrayKeyFor(item, opts.arrayKey) ?? stableStringify(item);
         const rec = rightRemaining.get(key);
         if (rec && rec.count > 0) {
           rec.count--;
-          if (canonicalJson(rec.item) !== canonicalJson(item)) {
-            out.push({ path: label(item, key), left: printable(item), right: printable(rec.item), change: "changed" });
+          if (stableStringify(rec.item) !== stableStringify(item)) {
+            out.push({ path: label(item), left: printable(item), right: printable(rec.item), change: "changed" });
           }
           continue;
         }
-        out.push({ path: label(item, key), left: printable(item), right: "(missing)", change: "removed" });
+        out.push({ path: label(item), left: printable(item), right: "(missing)", change: "removed" });
       }
-      for (const [key, rec] of rightRemaining) {
+      for (const rec of rightRemaining.values()) {
         if (rec.count <= 0) continue;
         for (let i = 0; i < rec.count; i++) {
           if (out.length >= MAX_DIFF_ROWS) return;
-          out.push({ path: label(rec.item, key), left: "(missing)", right: printable(rec.item), change: "added" });
+          out.push({ path: label(rec.item), left: "(missing)", right: printable(rec.item), change: "added" });
         }
       }
       return;
@@ -163,7 +162,7 @@ export function diffJson(left: JsonValue, right: JsonValue, opts?: DiffOptions):
 
 export function summarizeDiff(left: JsonValue, right: JsonValue, opts?: DiffOptions): DiffSummary {
   const rows: DiffRow[] = [];
-  walk(left, right, "$", rows, opts);
+  walk(exactOf(left), exactOf(right), "$", rows, opts);
   const truncated = rows.length >= MAX_DIFF_ROWS;
   let added = 0;
   let removed = 0;
@@ -183,12 +182,23 @@ export function summarizeDiff(left: JsonValue, right: JsonValue, opts?: DiffOpti
   };
 }
 
-/** Parse JSON text safely; returns null if invalid or empty. Accepts loose single-quoted form. */
-export function tryParseJson(text: string): JsonValue | null {
+/** `tryParseStructured` with numbers kept digit for digit. */
+function parseStructuredExact(text: string): JsonValue | null {
   const t = text.trim();
   if (!t) return null;
   try {
-    return parseJsonInput(t);
+    // Accepts the loose single-quoted form too.
+    const asJson = parseJsonExact(t);
+    if (asJson !== null) return asJson;
+  } catch {
+    /* not JSON */
+  }
+  try {
+    const fmt = detectFormat(t);
+    if (fmt === "curl") return null;
+    const parsed = parseInputExact(t, fmt);
+    if (parsed === null || parsed === undefined) return null;
+    return parsed as JsonValue;
   } catch {
     return null;
   }
@@ -199,19 +209,7 @@ export function tryParseJson(text: string): JsonValue | null {
  * Tries JSON first, then XML / YAML / TOML / CSV when those are safely parseable.
  */
 export function tryParseStructured(text: string): JsonValue | null {
-  const t = text.trim();
-  if (!t) return null;
-  const asJson = tryParseJson(t);
-  if (asJson !== null) return asJson;
-  try {
-    const fmt = detectFormat(t);
-    if (fmt === "curl") return null;
-    const parsed = parseInput(t, fmt);
-    if (parsed === null || parsed === undefined) return null;
-    return parsed as JsonValue;
-  } catch {
-    return null;
-  }
+  return plainNumbers(parseStructuredExact(text));
 }
 
 export function summarizeDiffFromText(
@@ -219,8 +217,8 @@ export function summarizeDiffFromText(
   rightText: string,
   opts?: DiffOptions,
 ): DiffSummary | null {
-  const left = tryParseStructured(leftText);
-  const right = tryParseStructured(rightText);
+  const left = parseStructuredExact(leftText);
+  const right = parseStructuredExact(rightText);
   // Empty side treated as {}
   const l = left ?? (leftText.trim() ? null : {});
   const r = right ?? (rightText.trim() ? null : {});

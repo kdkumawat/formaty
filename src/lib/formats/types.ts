@@ -18,6 +18,8 @@ export interface FormatStringifyOptions {
 export interface FormatAdapter {
   kind: FormatKind;
   parse(input: string): JsonValue;
+  /** Like `parse`, with numbers kept digit for digit (see lib/json/exactNumbers.ts). Absent when `parse` never changes a number. */
+  parseExact?(input: string): JsonValue;
   stringify(data: JsonValue, options?: FormatStringifyOptions): string;
 }
 

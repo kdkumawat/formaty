@@ -58,4 +58,61 @@ describe("generateSql", () => {
     const sql = generateSql(42, { dialect: "sqlite" });
     expect(typeof sql).toBe("string");
   });
+
+  it("keeps the ids from the data and points foreign keys at them", () => {
+    const sql = generateSql([{ id: 101, tags: [{ label: "x" }] }, { id: 205, tags: [] }], { dialect: "sqlite" });
+    expect(sql).toContain("INSERT INTO json_data (id) VALUES (101);");
+    expect(sql).toContain("INSERT INTO json_data (id) VALUES (205);");
+    expect(sql).toContain("INSERT INTO tags (label, json_data_id, id) VALUES ('x', 101, 1);");
+  });
+
+  it("numbers the rows and keeps the original as source_id when ids repeat", () => {
+    const sql = generateSql([{ id: 7, n: "a" }, { id: 7, n: "b" }], { dialect: "sqlite" });
+    expect(sql).toContain("INSERT INTO json_data (source_id, n, id) VALUES (7, 'a', 1);");
+    expect(sql).toContain("INSERT INTO json_data (source_id, n, id) VALUES (7, 'b', 2);");
+  });
+
+  it("inserts a repeated nested object once", () => {
+    const author = { id: "u1", name: "Ann" };
+    const sql = generateSql([{ id: 1, author }, { id: 2, author }], { dialect: "mysql" });
+    expect(sql.match(/INSERT INTO author/g)).toHaveLength(1);
+    expect(sql).toContain("id VARCHAR(255) PRIMARY KEY");
+    expect(sql).toContain("author_id VARCHAR(255)");
+  });
+
+  it("creates columns that only appear in later rows", () => {
+    const sql = generateSql([{ id: 1, score: null }, { id: 2, score: 1.5, email: "b@x.io" }], { dialect: "sqlite" });
+    expect(sql).toContain("email TEXT");
+    expect(sql).toContain("score REAL");
+    expect(sql).toContain("'b@x.io'");
+  });
+
+  it("creates tables before the foreign keys that use them, schema included", () => {
+    const sql = generateSql([{ id: 1, author: { name: "A" }, tags: [{ label: "x" }] }], {
+      dialect: "postgres",
+      schemaName: "app",
+    });
+    const at = (t: string) => sql.indexOf(`CREATE TABLE "app"."${t}"`);
+    expect(at("author")).toBeGreaterThan(-1);
+    expect(at("author")).toBeLessThan(at("json_data"));
+    expect(at("json_data")).toBeLessThan(at("tags"));
+    expect(sql).toContain('REFERENCES "app"."author"("id")');
+  });
+
+  it("quotes reserved words and gives clashing keys their own column", () => {
+    const sql = generateSql([{ id: 1, order: 2, user_id: 9, user: { name: "A" } }], { dialect: "sqlite" });
+    expect(sql).toContain('"order" REAL');
+    expect(sql).toContain("user_id REAL");
+    expect(sql).toContain("user_id_2 INTEGER");
+  });
+
+  it("renames a nested table that clashes with the custom table name", () => {
+    const sql = generateSql([{ tags: [{ label: "x" }] }], { dialect: "sqlite", tableName: "tags" });
+    expect(sql).toContain("CREATE TABLE tags (");
+    expect(sql).toContain("CREATE TABLE tags_2 (");
+  });
+
+  it("escapes backslashes for MySQL", () => {
+    expect(generateSql({ path: "C:\\new" }, { dialect: "mysql" })).toContain("'C:\\\\new'");
+  });
 });

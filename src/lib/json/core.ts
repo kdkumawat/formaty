@@ -2,6 +2,17 @@ import { XMLBuilder } from "fast-xml-parser";
 import { JSONPath } from "jsonpath-plus";
 import yaml from "js-yaml";
 import {
+  exactDigits,
+  exactOf,
+  isExactNumber,
+  losesDigits,
+  mapExactNumbers,
+  markNumber,
+  parseExactJson,
+  plainNumbers,
+} from "./exactNumbers";
+import {
+  cellText,
   flattenJsonIter,
   formatJsonIter,
   getStableKey,
@@ -23,6 +34,7 @@ export {
 } from "./generate/types";
 export { generateOpenApiSpec, inferJsonSchema } from "./generate/schema";
 export { toHtmlTable, toMarkdownTable } from "./generate/table";
+export { exactOf, plainNumbers } from "./exactNumbers";
 
 export type JsonValue =
   | string
@@ -106,11 +118,16 @@ function normalizeLooseJson(input: string): string {
 
 /** Parse JSON; accepts common loose forms (single quotes, trailing commas). */
 export function parseJsonInput(input: string): JsonValue {
+  return plainNumbers(parseJsonExact(input));
+}
+
+/** `parseJsonInput` that keeps every number's digits as typed. The result is for writers: see exactNumbers.ts. */
+export function parseJsonExact(input: string): JsonValue {
   try {
-    return JSON.parse(input) as JsonValue;
+    return parseExactJson(input);
   } catch (strictErr) {
     try {
-      return JSON.parse(normalizeLooseJson(input)) as JsonValue;
+      return parseExactJson(normalizeLooseJson(input));
     } catch {
       throw strictErr;
     }
@@ -138,7 +155,8 @@ function toSingleQuotedJsonString(input: string): string {
 export function formatJson(input: JsonValue, options?: FormatJsonOptions): string {
   const quoteStyle = options?.quoteStyle ?? "double";
   const indentation = normalizeIndentation(options?.indentation);
-  const normalizedInput = options?.sortKeys ? sortKeysDeep(input) : input;
+  const exact = exactOf(input);
+  const normalizedInput = options?.sortKeys ? sortKeysDeep(exact) : exact;
   const formatted = formatJsonIter(normalizedInput as IterJsonValue, indentation);
   if (quoteStyle === "single") {
     return toSingleQuotedJsonString(formatted);
@@ -147,7 +165,7 @@ export function formatJson(input: JsonValue, options?: FormatJsonOptions): strin
 }
 
 export function minifyJson(input: JsonValue): string {
-  return minifyJsonIter(input as IterJsonValue);
+  return minifyJsonIter(exactOf(input) as IterJsonValue);
 }
 
 export function sortKeysDeep(input: JsonValue): JsonValue {
@@ -292,7 +310,7 @@ function pathPreview(path: string[], token: string, type: "key" | "index"): stri
 }
 
 function valuePreview(value: JsonValue): string {
-  if (typeof value === "string") return value.slice(0, 80);
+  if (typeof value === "string") return (isExactNumber(value) ? exactDigits(value) : value).slice(0, 80);
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (value === null) return "null";
   if (Array.isArray(value)) return `[Array(${value.length})]`;
@@ -376,8 +394,60 @@ export function searchJson(
   return matches.slice(0, 5000);
 }
 
-export function toYaml(input: JsonValue): string {
-  return yaml.dump(input);
+/** Digits the YAML writer prints bare, so they are read back as a number. */
+class YamlNumber {
+  constructor(readonly digits: string) {}
+}
+
+/** Decimal numbers whose digits a double would change; hex, .inf and 1_000 keep their YAML meaning. */
+const keepDigits = (type: yaml.Type): yaml.Type =>
+  Object.assign(Object.create(yaml.Type.prototype) as yaml.Type, type, {
+    construct: (text: string) =>
+      /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(text) && losesDigits(text) ? markNumber(text) : type.construct(text),
+  });
+
+const yamlTypes = (yaml as unknown as { types: { int: yaml.Type; float: yaml.Type } }).types;
+const YAML_READ = yaml.DEFAULT_SCHEMA.extend({ implicit: [keepDigits(yamlTypes.int), keepDigits(yamlTypes.float)] });
+const YAML_WRITE = yaml.DEFAULT_SCHEMA.extend({
+  implicit: [
+    new yaml.Type("tag:formaty.dev,2026:number", {
+      kind: "scalar",
+      resolve: () => false,
+      instanceOf: YamlNumber,
+      represent: (n) => (n as YamlNumber).digits,
+    }),
+  ],
+});
+
+/** Mapping keys are text, so a key like `1.10:` gets its digits back. Edits in place; aliases may form cycles. */
+function unmarkKeys(root: JsonValue): void {
+  const seen = new Set<object>();
+  const stack: JsonValue[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop()!;
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    if (!Array.isArray(value) && Object.keys(value).some(isExactNumber)) {
+      const entries = Object.entries(value);
+      for (const [k] of entries) delete value[k];
+      for (const [k, v] of entries) value[isExactNumber(k) ? exactDigits(k) : k] = v;
+    }
+    stack.push(...Object.values(value));
+  }
+}
+
+/** Parse YAML, keeping every number's digits as typed (see exactNumbers.ts). */
+export function parseYamlExact(input: string): JsonValue {
+  const parsed = yaml.load(input, { schema: YAML_READ }) as JsonValue;
+  unmarkKeys(parsed);
+  return parsed;
+}
+
+export function toYaml(input: JsonValue, options?: yaml.DumpOptions): string {
+  return yaml.dump(
+    mapExactNumbers(exactOf(input), (digits) => new YamlNumber(digits)),
+    { ...options, schema: YAML_WRITE },
+  );
 }
 
 /** Document object for XMLBuilder: a lone object/primitive key becomes the document element, anything else gets a synthetic `root`. */
@@ -392,7 +462,7 @@ export function xmlDocument(input: JsonValue): object {
 
 export function toXml(input: JsonValue): string {
   const builder = new XMLBuilder({ format: true });
-  return builder.build(xmlDocument(input));
+  return builder.build(xmlDocument(mapExactNumbers(exactOf(input), String)));
 }
 
 /** RFC 4180 minimal quoting. */
@@ -401,11 +471,12 @@ function csvField(s: string, delimiter: string): string {
 }
 
 export function toCsv(input: JsonValue, delimiter = ","): string {
-  const rows = Array.isArray(input)
-    ? input
-    : typeof input === "object" && input !== null
-      ? [input]
-      : [{ value: input }];
+  const data = exactOf(input);
+  const rows = Array.isArray(data)
+    ? data
+    : typeof data === "object" && data !== null
+      ? [data]
+      : [{ value: data }];
   const headers = Array.from(
     new Set(rows.flatMap((item) => Object.keys(item as Record<string, JsonValue>))),
   );
@@ -413,16 +484,7 @@ export function toCsv(input: JsonValue, delimiter = ","): string {
     headers.map((h) => csvField(h, delimiter)).join(delimiter),
     ...rows.map((row) =>
       headers
-        .map((header) => {
-          const value = (row as Record<string, JsonValue>)[header];
-          const serialized =
-            value === null || value === undefined
-              ? ""
-              : typeof value === "object"
-                ? JSON.stringify(value)
-                : String(value);
-          return csvField(serialized, delimiter);
-        })
+        .map((header) => csvField(cellText((row as Record<string, JsonValue>)[header]), delimiter))
         .join(delimiter),
     ),
   ];

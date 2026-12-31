@@ -1,5 +1,6 @@
 import type { JsonValue } from "../core";
-import { StringBuilder } from "../streaming";
+import { exactOf } from "../exactNumbers";
+import { StringBuilder, cellText } from "../streaming";
 
 function escapeHtml(s: string): string {
   return s
@@ -15,11 +16,12 @@ function escapeMarkdownCell(s: string): string {
 }
 
 function tableRows(input: JsonValue): { rows: Record<string, JsonValue>[]; headers: string[] } {
-  const raw = Array.isArray(input)
-    ? input
-    : typeof input === "object" && input !== null
-      ? [input]
-      : [{ value: input }];
+  const data = exactOf(input);
+  const raw = Array.isArray(data)
+    ? data
+    : typeof data === "object" && data !== null
+      ? [data]
+      : [{ value: data }];
   const rows = raw.filter(
     (item) => item !== null && typeof item === "object" && !Array.isArray(item),
   ) as Record<string, JsonValue>[];
@@ -49,9 +51,7 @@ export function toMarkdownTable(input: JsonValue): string {
     out.push("| ");
     for (let i = 0; i < headers.length; i++) {
       if (i > 0) out.push(" | ");
-      const v = row[headers[i]];
-      const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-      out.push(escapeMarkdownCell(s));
+      out.push(escapeMarkdownCell(cellText(row[headers[i]])));
     }
     out.push(" |");
   }
@@ -69,9 +69,7 @@ export function toHtmlTable(input: JsonValue): string {
   for (const row of rows) {
     out.push("    <tr>");
     for (const h of headers) {
-      const v = row[h];
-      const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-      out.push(`<td>${escapeHtml(s)}</td>`);
+      out.push(`<td>${escapeHtml(cellText(row[h]))}</td>`);
     }
     out.push("</tr>\n");
   }

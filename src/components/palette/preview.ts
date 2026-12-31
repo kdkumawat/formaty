@@ -1,6 +1,8 @@
 import { parseInput, stringifyOutput, type FormatKind } from "@/lib/formats";
 import {
+  exactOf,
   flattenJson,
+  formatJson,
   generateSql,
   generateTypes,
   inferJsonSchema,
@@ -42,7 +44,7 @@ export function previewOutput(input: string, inputFormat: FormatKind | "curl", t
       code = JSON.stringify(inferJsonSchema(data), null, 2);
     } else if (target === "op:flatten") {
       lang = "json";
-      code = JSON.stringify(flattenJson(data), null, 2);
+      code = formatJson(flattenJson(exactOf(data)));
     } else if (target === "op:minify") {
       lang = "json";
       code = minifyJson(data);

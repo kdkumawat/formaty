@@ -26,6 +26,12 @@ export function parseInput(input: string, format: FormatKind) {
   return getAdapter(format).parse(input);
 }
 
+/** `parseInput` for data on its way to a writer: numbers keep their digits. Use `plainNumbers` before computing with it. */
+export function parseInputExact(input: string, format: FormatKind) {
+  const adapter = getAdapter(format);
+  return adapter.parseExact?.(input) ?? adapter.parse(input);
+}
+
 export function stringifyOutput(
   data: unknown,
   format: FormatKind,

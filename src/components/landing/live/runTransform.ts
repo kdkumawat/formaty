@@ -1,6 +1,6 @@
 import { explainProblem } from "@/lib/formats/explain";
-import { parseInput, stringifyOutput, type FormatKind, type InputFormatKind } from "@/lib/formats";
-import { flattenJson, generateTypes, inferJsonSchema, minifyJson, removeEmptyDeep, unflattenJson, type JsonValue } from "@/lib/json/core";
+import { parseInputExact, stringifyOutput, type FormatKind, type InputFormatKind } from "@/lib/formats";
+import { flattenJson, formatJson, generateTypes, inferJsonSchema, minifyJson, plainNumbers, removeEmptyDeep, unflattenJson, type JsonValue } from "@/lib/json/core";
 import { generateSql, type SqlDialect } from "@/lib/json/generate/sql";
 import type { OutputId } from "@/components/workspace/constants";
 
@@ -21,26 +21,28 @@ export type Run = { ok: true; output: string; data: JsonValue } | { ok: false; e
 export function run(text: string, kind: InputFormatKind, sel: OutputId, o: Opts): Run {
   try {
     if (kind === "curl") throw new Error("A cURL command is sent from the playground, where it can be run and turned into code.");
-    let data: JsonValue;
+    // Writers get the exact digits; type and schema inference and the caller's table get plain numbers.
+    let exact: JsonValue;
     try {
-      data = parseInput(text, kind);
+      exact = parseInputExact(text, kind);
     } catch (e) {
       // Same plain wording as the playground.
       return { ok: false, error: explainProblem({ input: text, raw: e instanceof Error ? e.message : "", format: kind, forced: null }).message };
     }
+    const data = plainNumbers(exact);
     const [group, key] = sel.split(":");
     let output: string;
     if (group === "fmt") {
-      const d = o.removeEmpty ? removeEmptyDeep(data) : data;
+      const d = o.removeEmpty ? removeEmptyDeep(exact) : exact;
       output = stringifyOutput(d, key as FormatKind, { indentation: o.indent, quoteStyle: o.quote, sortKeys: o.sortKeys });
     } else if (sel === "type:sql") {
       output = generateSql(data, { dialect: o.dialect, tableName: o.table.trim() || undefined });
     } else if (group === "type") {
       output = generateTypes(data, key as Parameters<typeof generateTypes>[1], o.typeName.trim() || "JsonData");
     } else if (sel === "op:schema") output = JSON.stringify(inferJsonSchema(data), null, 2);
-    else if (sel === "op:flatten") output = JSON.stringify(flattenJson(data), null, 2);
-    else if (sel === "op:unflatten") output = JSON.stringify(unflattenJson(data as Record<string, JsonValue>), null, 2);
-    else if (sel === "op:minify") output = minifyJson(data);
+    else if (sel === "op:flatten") output = formatJson(flattenJson(exact));
+    else if (sel === "op:unflatten") output = formatJson(unflattenJson(exact as Record<string, JsonValue>));
+    else if (sel === "op:minify") output = minifyJson(exact);
     else throw new Error("This output needs more room. Open the playground to use it.");
     return { ok: true, output, data };
   } catch (e) {
