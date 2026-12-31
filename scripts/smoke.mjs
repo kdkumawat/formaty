@@ -3,6 +3,8 @@
 // route that must 404) in headless Chromium at desktop-light and mobile-dark.
 // Fails on non-200, pageerror, console.error, same-origin requests >= 400,
 // horizontal overflow, and serious/critical axe violations. No screenshots.
+// Also opens cURL share links and fails if one sends its request before Send request is pressed.
+// SMOKE_CHANNEL=chrome uses an installed Chrome instead of Playwright's Chromium.
 import { createServer } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, normalize } from "node:path";
@@ -39,8 +41,17 @@ function resolveFile(pathname) {
   return candidates.find(isFile);
 }
 
+// Requests received by the endpoint the cURL share links point at.
+let sent = 0;
+const SEND_PATH = "/__smoke-send__";
+
 function serve() {
   const server = createServer((req, res) => {
+    if (req.url.startsWith(SEND_PATH)) {
+      sent++;
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end('{"ok":true}');
+    }
     const file = resolveFile(new URL(req.url, "http://x").pathname);
     const [status, path] = file ? [200, file] : [404, join(OUT, "404.html")];
     res.writeHead(status, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" });
@@ -91,6 +102,37 @@ async function check(browser, base, route, vp) {
   return errs.map((e) => `FAIL ${name} ${route} ${e}`);
 }
 
+/** A cURL command in a share link must wait for Send request; the status bar must fit beside it. */
+async function checkCurlLink(browser, base, output, state) {
+  const errs = [];
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx.addInitScript(() => localStorage.setItem("formaty-onboarded", "1"));
+  const page = await ctx.newPage();
+  try {
+    sent = 0;
+    const input = `curl -X POST ${base}${SEND_PATH} -d x=1`;
+    await page.goto(`${base}/playground#j:${encodeURIComponent(JSON.stringify({ input, ...state }))}`);
+    const send = page.getByRole("button", { name: "Send request" });
+    await send.waitFor();
+    await page.waitForTimeout(2500); // longer than every debounce that could send it
+    if (sent !== 0) errs.push(`sent ${sent} request(s) before Send request was pressed`);
+    for (const width of [640, 700, 768, 900, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const cut = await page.locator('[data-tour="status-bar"] > div').first().evaluate((e) => e.scrollWidth - e.clientWidth);
+      if (cut > 1) errs.push(`status bar details cut off by ${cut}px at ${width}px`);
+    }
+    sent = 0;
+    await send.click();
+    await page.getByText("HTTP 200").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(1000);
+    if (sent !== 1) errs.push(`Send request sent ${sent} request(s) (want 1)`);
+  } catch (e) {
+    errs.push(`error: ${e.message.split("\n")[0]}`);
+  }
+  await ctx.close();
+  return errs.map((e) => `FAIL cURL share link (${output}) ${e}`);
+}
+
 const t0 = Date.now();
 const xml = readFileSync(join(OUT, "sitemap.xml"), "utf8");
 const routes = [...new Set([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname).concat("/playground"))];
@@ -99,13 +141,15 @@ const jobs = routes.flatMap((r) => VIEWPORTS.map((vp) => [r, vp]));
 
 const server = await serve();
 const base = `http://localhost:${server.address().port}`;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.SMOKE_CHANNEL });
 const failures = [];
 await Promise.all(
   Array.from({ length: CONCURRENCY }, async () => {
     for (let job; (job = jobs.shift()); ) failures.push(...(await check(browser, base, ...job)));
   }),
 );
+failures.push(...(await checkCurlLink(browser, base, "JSON", {})));
+failures.push(...(await checkCurlLink(browser, base, "TypeScript", { activeOperation: "generateTypes", typeLanguage: "typescript" })));
 await browser.close();
 server.close();
 

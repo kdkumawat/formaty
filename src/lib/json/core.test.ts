@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { generateOpenApiSpec, generateTypes, generateTypeScript, inferJsonSchema, searchJson, toHtmlTable, toMarkdownTable } from "./core";
+import { generateOpenApiSpec, generateTypes, generateTypeScript, inferJsonSchema, parseJsonInput, searchJson, toHtmlTable, toMarkdownTable } from "./core";
+
+describe("parseJsonInput with loose JSON", () => {
+  it("keeps commas inside strings", () => {
+    expect(parseJsonInput(`{'a':'x,}','b':["y, ]",],}`)).toEqual({ a: "x,}", b: ["y, ]"] });
+    expect(parseJsonInput(`{"a":"x,]",}`)).toEqual({ a: "x,]" });
+    expect(parseJsonInput(`['it\\'s,}', "q\\",]",]`)).toEqual(["it's,}", 'q",]']);
+  });
+
+  it("drops trailing commas between values", () => {
+    expect(parseJsonInput("{'a':[1,2 ,\n ],\t}")).toEqual({ a: [1, 2] });
+  });
+
+  it("still refuses doubled commas", () => {
+    expect(() => parseJsonInput("[1,,]")).toThrow();
+  });
+});
 
 describe("toMarkdownTable", () => {
   it("renders an array of objects", () => {

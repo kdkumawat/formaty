@@ -4111,8 +4111,8 @@ export function WorkspaceContent({
     <>
       <span className={sbItem}>{getInputFormatLabel(resolvedInputFormat)}</span>
       <span className={sbItem}>{inputSizeFormatted}</span>
-      <span className={sbItem}>{inputLineCount.toLocaleString()} {inputLineCount === 1 ? "line" : "lines"}</span>
-      {cursorPosition && <span className={sbItem}>Ln {cursorPosition.line}, Col {cursorPosition.column}</span>}
+      <span className={`${sbItem} max-md:hidden`}>{inputLineCount.toLocaleString()} {inputLineCount === 1 ? "line" : "lines"}</span>
+      {cursorPosition && <span className={`${sbItem} max-md:hidden`}>Ln {cursorPosition.line}, Col {cursorPosition.column}</span>}
       {inputValid === true && <span className={`${sbAlways} text-ok`}>Valid {getInputFormatLabel(resolvedInputFormat)}</span>}
       {inputValid === false &&
         (inputProblem?.line ? (
