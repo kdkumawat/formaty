@@ -336,6 +336,15 @@ export interface CurlExecutionResult {
   notSent: string[];
 }
 
+/** The host a command's request goes to; "" while the command has no usable address. */
+export function requestHost(command: string): string {
+  try {
+    return new URL(parseCurl(command).url).host;
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Headers of the command that matter to a server but that browsers silently drop from `fetch`. The Sec-* and
  * connection headers a browser's own "Copy as cURL" adds are dropped too, but the browser sets those itself.

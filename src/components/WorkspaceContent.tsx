@@ -117,7 +117,7 @@ import { useDelayedReset } from "@/hooks/useDelayedReset";
 import { explainProblem } from "@/lib/formats/explain";
 import { detectFormat, FORMAT_LABELS, getInputFormatLabel, parseInput, xmlDeclarationOf, type FormatKind, type InputFormatKind } from "@/lib/formats";
 import { ALL_TOOL_ROUTES, TOOL_PAGES, TOOL_PRESETS, type ToolRoute } from "@/lib/seo";
-import { executeCurlDetailed, parseCurl, type CurlExecutionResult } from "@/lib/curl/parseCurl";
+import { executeCurlDetailed, parseCurl, requestHost, type CurlExecutionResult } from "@/lib/curl/parseCurl";
 import { CURL_TARGETS, generateCurlCode, getCurlTarget, type CurlTargetId } from "@/lib/curl/codegen";
 import { formatJson } from "@/lib/json/core";
 import { decodeState, encodeState, LIST_OPTIONS_VERSION, upgradeListOptions, type WorkspaceState } from "@/lib/shareState";
@@ -163,6 +163,7 @@ import { loadLastUsed, saveLastUsed, type NewTabSpec } from "@/components/worksp
 import { INPUT_SAMPLES, CurlSendStrip, EmptyInput, InputErrorStrip, InputHeader, OutputHeader } from "@/components/workspace/PaneHeaders";
 import { ActionRow, CompareBar } from "@/components/workspace/CompareBar";
 import { StatusBar } from "@/components/workspace/StatusBar";
+import { repairJson } from "@/lib/json/repair";
 import { InlineRename } from "@/components/workspace/InlineRename";
 import { commandIcon } from "@/components/workspace/commandIcons";
 import { GRAPH_COPY_OPTIONS } from "@/components/workspace/OutputActionBar";
@@ -3756,6 +3757,32 @@ export function WorkspaceContent({
     return explainProblem({ input, raw, format: resolvedInputFormat, forced: inputFormatOverride });
   }, [validationError, error, input, resolvedInputFormat, inputFormatOverride]);
 
+  /** The input with its JSON mistakes repaired, when that needs no guessing. Not tried on large files: it runs while typing. */
+  const repairedInput = useMemo(() => {
+    if (!inputProblem || resolvedInputFormat !== "json" || input.length > LARGE_INPUT_BYTES) return null;
+    const fixed = repairJson(input);
+    return fixed === input ? null : fixed;
+  }, [inputProblem, resolvedInputFormat, input]);
+  const fixInput = () => {
+    if (repairedInput === null) return;
+    const before = input;
+    const fixed = repairedInput;
+    setError(null);
+    setValidationError(null);
+    setInput(fixed);
+    pushHistory(fixed);
+    toast({
+      message: "Fixed the JSON",
+      type: "success",
+      // Only while the fixed text is untouched, so later typing is never lost.
+      action: { label: "Undo", onClick: () => setInput((now) => (now === fixed ? before : now)) },
+    });
+  };
+  const curlHost = useMemo(
+    () => (isDiffMode || isUtilsMode || resolvedInputFormat !== "curl" ? null : requestHost(input)),
+    [isDiffMode, isUtilsMode, resolvedInputFormat, input],
+  );
+
   /** One click on an output chip, More item or palette entry, inside the current Transform tab. */
   const pickCurlTarget = (id: string) => {
     try {
@@ -4310,7 +4337,10 @@ export function WorkspaceContent({
               message={inputProblem.message}
               line={inputProblem.line}
               onGoToLine={(l) => inputEditorApiRef.current?.goToLine(l, 1)}
-              actions={inputProblem.actions.map((a) => ({ label: a.label, onClick: () => setInputFormatOverride(a.format) }))}
+              actions={[
+                ...(repairedInput !== null ? [{ label: "Fix JSON", onClick: fixInput }] : []),
+                ...inputProblem.actions.map((a) => ({ label: a.label, onClick: () => setInputFormatOverride(a.format) })),
+              ]}
             />
           )}
         </div>
@@ -4664,6 +4694,7 @@ export function WorkspaceContent({
       {!embed && (
         <StatusBar
           details={statusDetails}
+          requestHost={curlHost}
           liveTransform={liveTransform}
           onLiveTransform={setLiveTransform}
           indent={formatOptions.indentation}
