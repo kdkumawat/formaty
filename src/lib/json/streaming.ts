@@ -334,15 +334,24 @@ function csvCell(v: JsonValue): string {
 }
 
 /** Iterative flatten — replaces the `Object.assign` recursion. */
+/** `key` as one step of a flat path. A dot inside a key is written \\. so it is not read as nesting. */
+const flatKey = (key: string): string => key.replace(/\\(?=[.\\]|$)|\./g, "\\$&");
+
 export function flattenJsonIter(input: JsonValue, prefix = ""): Record<string, JsonValue> {
   const out: Record<string, JsonValue> = {};
-  type Frame = { value: JsonValue; prefix: string };
-  const stack: Frame[] = [{ value: input, prefix }];
+  /** The prefix is null at the root, which an empty key ("") is not. */
+  type Frame = { value: JsonValue; prefix: string | null };
+  const stack: Frame[] = [{ value: input, prefix: prefix || null }];
   while (stack.length > 0) {
     const { value, prefix: p } = stack.pop()!;
+    if (value !== null && typeof value === "object" && !Object.keys(value).length) {
+      // Kept as a value, so an empty list or object is not lost.
+      if (p !== null) out[p] = value;
+      continue;
+    }
     if (Array.isArray(value)) {
       for (let i = value.length - 1; i >= 0; i--) {
-        const key = p ? `${p}.${i}` : String(i);
+        const key = p === null ? String(i) : `${p}.${i}`;
         stack.push({ value: value[i] as JsonValue, prefix: key });
       }
       continue;
@@ -351,12 +360,12 @@ export function flattenJsonIter(input: JsonValue, prefix = ""): Record<string, J
       const entries = Object.entries(value as { [k: string]: JsonValue });
       for (let i = entries.length - 1; i >= 0; i--) {
         const [k, v] = entries[i]!;
-        const nextKey = p ? `${p}.${k}` : k;
+        const nextKey = p === null ? flatKey(k) : `${p}.${flatKey(k)}`;
         stack.push({ value: v as JsonValue, prefix: nextKey });
       }
       continue;
     }
-    out[p] = value;
+    out[p ?? ""] = value;
   }
   return out;
 }

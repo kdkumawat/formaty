@@ -3,6 +3,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
+import "@/lib/monaco/setup";
 import { defineFormatyThemes, resolveFormatyTheme } from "@/lib/utils/monacoThemes";
 import { applyLargeFileOptions, pinNoopJsonWorker, isHugeInput } from "@/lib/monaco/largeFile";
 import type { LineDiffStats } from "@/lib/json/diff";
@@ -550,6 +551,13 @@ export const JsonDiffEditor = forwardRef<JsonDiffEditorRef, JsonDiffEditorProps>
         }}
         onMount={(ed, monaco) => {
           handleMount(ed, monaco);
+          for (const [side, ariaLabel] of [[ed.getOriginalEditor(), "Document A"], [ed.getModifiedEditor(), "Document B"]] as const) {
+            side.updateOptions({ ariaLabel });
+            // Monaco clears the name whenever it updates its own options.
+            side.onDidChangeConfiguration(() => {
+              if (!side.getRawOptions().ariaLabel) side.updateOptions({ ariaLabel });
+            });
+          }
           if (huge) {
             const m = monaco as unknown as typeof import("monaco-editor");
             applyLargeFileOptions(ed.getOriginalEditor(), m);

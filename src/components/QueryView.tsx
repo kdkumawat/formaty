@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Button, Chip, Kbd, Select, Tooltip } from "@/components/kit";
 import { modEnterProps } from "@/hooks/modEnter";
-import { JsonEditor } from "@/components/JsonEditor";
+import { CodeEditor } from "@/components/CodeEditor";
 import { runQuery, type QueryLanguage } from "@/lib/query/runQuery";
 import { formatJson } from "@/lib/json/core";
 import type { JsonValue } from "@/lib/json/core";
@@ -188,7 +188,7 @@ export function QueryView({
         {error && <div className="text-[13px] text-bad">{error}</div>}
       </div>
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <JsonEditor
+        <CodeEditor
           value={result}
           onChange={() => {}}
           className="min-h-0 flex-1"

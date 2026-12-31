@@ -34,7 +34,7 @@ const FAQ = [
   },
   {
     q: "Can I use Formaty offline?",
-    a: "After your first visit a service worker keeps the app files in your browser, so the playground can load without a connection. Anything that needs a server, such as a short link or a cURL request, still needs one.",
+    a: "After your first visit a service worker keeps the app files in your browser, so the playground can load without a connection. The graph view is kept once you have opened it, and on a slow or data-saving connection only the pages you open are kept. Anything that needs a server, such as a short link or a cURL request, still needs one.",
   },
   {
     q: "Where are my tabs saved?",

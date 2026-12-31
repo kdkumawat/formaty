@@ -38,8 +38,6 @@ export function applyLargeFileOptions(
   });
   // Disable JSON diagnostics on this model so the language worker doesn't
   // re-schemas-validate the entire document on every keystroke.
-  // The `@monaco-editor/react` build exposes this as a deprecated path, but
-  // it still works for the singleton loaded via the CDN loader.
   const jsonLang = (monaco.languages as unknown as {
     json?: {
       jsonDefaults: {
@@ -61,7 +59,7 @@ export function applyLargeFileOptions(
   }
 }
 
-/** Pin `MonacoEnvironment.getWorker` to a no-op worker so the CDN-spawned
+/** Pin `MonacoEnvironment.getWorker` to a no-op worker so the
  *  JSON / TS / CSS workers don't tokenize a huge model. Idempotent. */
 export function pinNoopJsonWorker(): void {
   if (noopWorkerPinned) return;

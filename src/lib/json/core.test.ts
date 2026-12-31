@@ -156,10 +156,10 @@ describe("integer inference", () => {
   });
 
   it("treats arrays by every element: all ints stay int, any fraction goes float", () => {
-    field(generateTypes(sample, "java"), /List<long> tags;/);
-    field(generateTypes(sample, "java"), /List<double> mixed;/);
+    field(generateTypes(sample, "java"), /^import java\.util\.List;\n[^]*List<Long> tags;/);
+    field(generateTypes(sample, "java"), /List<Double> mixed;/);
     field(generateTypes({ rows: [{ n: 1 }, { n: 2.5 }] }, "go"), /N float64/);
-    field(generateTypes({ rows: [{ n: 1 }, { n: 2 }, { extra: 3 }] }, "go"), /Extra int64/);
+    field(generateTypes({ rows: [{ n: 1 }, { n: 2 }, { extra: 3 }] }, "go"), /Extra \*int64/);
   });
 
   it("keeps TypeScript as number", () => {
@@ -180,7 +180,7 @@ describe("generateTypes with keys that are not identifiers", () => {
 
   it("renames the field and keeps the original key", () => {
     const py = generateTypes(data, "pydantic");
-    expect(py).toContain('    soap_Body_2: str = Field(alias="soap:Body")\n    soap_Body: int\n    id: int = Field(alias="@_id")\n    field_1st: bool = Field(alias="1st")\n    ok: None\n    a_b: int = Field(alias="a\\"b")');
+    expect(py).toContain('    soap_Body_2: str = Field(alias="soap:Body")\n    soap_Body: int\n    id: int = Field(alias="@_id")\n    field_1st: bool = Field(alias="1st")\n    ok: Any\n    a_b: int = Field(alias="a\\"b")');
     expect(generateTypes(data, "python")).toContain('    soap_Body_2: str  # "soap:Body"');
     expect(generateTypes(data, "java")).toContain('  public String soap_Body_2; // "soap:Body"');
     expect(generateTypes(data, "kotlin")).toContain('    val soap_Body_2: String, // "soap:Body"');
