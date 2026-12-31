@@ -4,3 +4,7 @@ https://formaty.pages.dev/*
 
 https://:version.formaty.pages.dev/*
   X-Robots-Tag: noindex
+
+# These file names carry a hash of the content, so a browser never needs to ask again.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable

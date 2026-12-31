@@ -1,7 +1,7 @@
 import type { JsonValue } from "../core";
 import { exactDigits, exactOf, isExactNumber, plainNumbers, type ExactNumber } from "../exactNumbers";
-import { minifyJsonIter } from "../streaming";
-import { collectInterfaces } from "./types";
+import { cellText, minifyJsonIter } from "../streaming";
+import { collectInterfaces, type FieldType } from "./types";
 
 export type SqlDialect = "sqlite" | "postgres" | "mysql";
 
@@ -51,6 +51,13 @@ function jsonForMixed(rows: Row[]): Row[] {
     }
   }
   return out.map((row) => Object.fromEntries(row));
+}
+
+/** The one column type a field gets. A field seen with several types becomes text, which holds all of them. */
+function columnKind(type: FieldType): string {
+  if (type.kind === "ref") return type.name;
+  if (type.kind === "array") return `${type.items ? columnKind(type.items) : "unknown"}[]`;
+  return type.kind === "union" ? "string" : type.kind;
 }
 
 /** MySQL's default collation ignores case, accents and trailing spaces, so 'aB1' and 'ab1' are the same key. */
@@ -136,7 +143,11 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
   const rootName = "JsonData";
   const data = exactOf(input);
   const roots = (Array.isArray(data) ? data : [data]).filter(isRecord);
-  const interfaces = roots.length ? collectInterfaces(jsonForMixed(plainNumbers(roots) as Row[]), rootName, false) : {};
+  const interfaces = Object.fromEntries(
+    Object.entries(roots.length ? collectInterfaces(jsonForMixed(plainNumbers(roots) as Row[]), rootName, false) : {}).map(
+      ([name, fields]) => [name, fields.map((f) => ({ name: f.name, type: columnKind(f.type), mixed: f.type.kind === "union" }))],
+    ),
+  );
 
   const entries = Object.entries(interfaces);
   if (!entries.length || !interfaces[rootName]) {
@@ -155,7 +166,7 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
   }
 
   type ParentRef = { columnName: string; targetType: string; targetTable: string };
-  type ScalarField = { fieldName: string; columnName: string; sourceType: string };
+  type ScalarField = { fieldName: string; columnName: string; sourceType: string; mixed: boolean };
   type ObjectRef = { fieldName: string; columnName: string; targetType: string; targetTable: string };
   /** Where a table's id comes from: the data itself, or a counter (the data has none, or it can't be a key). */
   type IdPlan = { fromData: boolean; type: "int" | "bigint" | "text" };
@@ -223,6 +234,7 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
           fieldName: field.name,
           columnName: field.name === idField ? "id" : claim(toSqlIdentifier(field.name)),
           sourceType: fieldType,
+          mixed: field.mixed,
         });
       }
     });
@@ -450,7 +462,9 @@ export function generateSql(input: JsonValue, options: SqlGenerateOptions): stri
 
     const row: Record<string, unknown> = {};
     meta.scalarFields.forEach((field) => {
-      row[field.columnName] = (value as Record<string, JsonValue>)[field.fieldName] ?? null;
+      const v = (value as Record<string, JsonValue>)[field.fieldName] ?? null;
+      // Written as text to match the column.
+      row[field.columnName] = field.mixed && v !== null ? cellText(v) : v;
     });
     meta.primitiveArrays.forEach((field) => {
       const current = (value as Record<string, JsonValue>)[field.fieldName];

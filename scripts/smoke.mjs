@@ -5,6 +5,7 @@
 // horizontal overflow, and serious/critical axe violations. No screenshots.
 // Also opens cURL share links and fails if one sends its request before Send request is pressed.
 // Also checks the tools page search, the welcome tour and that the result header's Options button fits.
+// Also checks offline use, typing before the editor has loaded, large files, pasted cells and Compare (axe).
 // SMOKE_CHANNEL=chrome uses an installed Chrome instead of Playwright's Chromium.
 import { createServer } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -27,7 +28,7 @@ const CONSOLE_ALLOW = [];
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
   ".json": "application/json", ".txt": "text/plain", ".svg": "image/svg+xml",
-  ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".xml": "application/xml",
+  ".png": "image/png", ".ico": "image/x-icon", ".ttf": "font/ttf", ".woff2": "font/woff2", ".xml": "application/xml",
 };
 
 const isFile = (p) => existsSync(p) && statSync(p).isFile();
@@ -63,7 +64,8 @@ function serve() {
 
 async function check(browser, base, route, vp) {
   const { name, axe: runAxe, ...opts } = vp;
-  const ctx = await browser.newContext(opts);
+  // Without the service worker, which would save the whole app again for every route.
+  const ctx = await browser.newContext({ ...opts, serviceWorkers: "block" });
   await ctx.addInitScript(() => localStorage.setItem("formaty-onboarded", "1"));
   const page = await ctx.newPage();
   const errs = [];
@@ -217,10 +219,120 @@ async function checkWorkspace(browser, base) {
   return errs;
 }
 
+/** Things that need more than a page load. Each runs in its own fresh profile. */
+async function checkSpeedAndOffline(browser, base) {
+  const errs = [];
+  const run = async (name, fn, options) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block", ...options });
+    await ctx.addInitScript(() => localStorage.setItem("formaty-onboarded", "1"));
+    try {
+      await fn(await ctx.newPage(), ctx);
+    } catch (e) {
+      errs.push(`FAIL ${name}: ${e.message.split("\n")[0]}`);
+    }
+    await ctx.close();
+  };
+  const want = (ok, message) => {
+    if (!ok) throw new Error(message);
+  };
+  const link = (state) => `${base}/playground#j:${encodeURIComponent(JSON.stringify(state))}`;
+  const editors = (page) => page.locator(".monaco-editor .view-lines");
+  /** Pastes into the plain text box or the editor, whichever is there. */
+  const paste = (page, text) =>
+    page.evaluate((t) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", t);
+      (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+  const axeRun = async (page, rules) => {
+    await page.addScriptTag({ path: AXE });
+    const found = await page.evaluate(() => axe.run(document, { resultTypes: ["violations"] }));
+    const bad = found.violations.filter((v) => v.impact === "serious" || v.impact === "critical" || rules.includes(v.id));
+    want(!bad.length, bad.map((v) => `axe ${v.id} at ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`).join("; "));
+  };
+
+  await Promise.all([
+    run("offline after one visit", async (page, ctx) => {
+      await page.goto(base + "/json-to-yaml");
+      await page.evaluate(async () => {
+        const until = Date.now() + 40000;
+        while (!(await caches.match("/__saved__"))) {
+          if (Date.now() > until) throw new Error("the app was not saved for offline use");
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      });
+      want((await page.evaluate(() => caches.keys())).join() === `formaty-${JSON.parse(readFileSync(join(OUT, "version.json"), "utf8")).id}`, "the saved copy is not named after this build");
+      // Online with the saved copy, as on every later visit.
+      await page.goto(link({ input: "b: 2" }));
+      await page.getByText('"b": 2').first().waitFor({ timeout: 15000 });
+      await ctx.setOffline(true);
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(link({ input: "a: 1" }));
+      await editors(page).first().waitFor({ timeout: 15000 });
+      await page.getByText('"a": 1').first().waitFor({ timeout: 15000 });
+      await page.goto(base + "/json-to-yaml?x=1");
+      await page.locator("h1").first().waitFor();
+      await page.goto(base + "/json-to-xml");
+      await page.getByRole("heading", { name: "You are offline" }).waitFor();
+      want(!errors.length, errors[0]);
+    }, { serviceWorkers: "allow" }),
+    run("typing before the editor has loaded", async (page) => {
+      const held = [];
+      const isEditor = (url) => statSync(join(OUT, new URL(url).pathname)).size > 1_000_000;
+      await page.route("**/_next/static/chunks/*.js", (route) => (isEditor(route.request().url()) ? held.push(() => route.continue()) : route.continue()));
+      await page.goto(base + "/playground");
+      const box = page.getByRole("textbox", { name: "Input", exact: true });
+      await box.fill('{"b":[1,2]}');
+      await page.getByRole("textbox", { name: "Result" }).waitFor();
+      await box.evaluate((el) => el.setSelectionRange(9, 9));
+      want(held.length > 0, "the editor was not held back");
+      held.forEach((go) => go());
+      await editors(page).first().waitFor({ timeout: 15000 });
+      await page.waitForFunction(() => !document.querySelector("textarea[aria-label=Input]"));
+      await page.keyboard.type("0");
+      await page.waitForFunction(() => document.querySelector(".view-lines").textContent.replace(/\s/g, "").includes('{"b":[1,20]}'), null, { timeout: 5000 });
+    }),
+    run("a 1 MB list", async (page) => {
+      await page.goto(base + "/playground");
+      await editors(page).first().waitFor();
+      const rows = Array.from({ length: 9000 }, (_, id) => ({ id, name: `Customer number ${id}`, email: `customer${id}@example.com`, note: "x".repeat(30) }));
+      await page.locator("#import-json-file").setInputFiles({ name: "big.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(rows)) });
+      await editors(page).nth(1).getByText("Customer number 0").waitFor({ timeout: 20000 });
+      want(!(await page.getByText("Table view is disabled").count()), "opened in the switched-off table view");
+    }),
+    run("JSON Lines", async (page) => {
+      await page.goto(link({ input: '{"id":1}\n{"id":2}' }));
+      await page.getByText("Valid JSON Lines").waitFor();
+      await editors(page).first().waitFor();
+      await page.waitForTimeout(1500);
+      want(!(await page.locator(".squiggly-error").count()), "marked as an error in the editor");
+    }),
+    run("pasted cells", async (page) => {
+      await page.goto(base + "/playground");
+      await editors(page).first().waitFor();
+      await page.getByRole("textbox", { name: "Input", exact: true }).focus();
+      await paste(page, "city\tpeople\nPune\t7\nOslo\t1");
+      await page.getByRole("cell", { name: "Pune" }).or(page.getByRole("gridcell", { name: "Pune" })).first().waitFor({ timeout: 8000 });
+    }),
+    ...["light", "dark"].map((colorScheme) =>
+      run(`Compare, ${colorScheme}`, async (page) => {
+        await page.goto(link({ activeOperation: "diff", diffLeftInput: '{"a":1,"b":2}', diffRightInput: '{"a":1,"b":3}' }));
+        await page.locator(".monaco-diff-editor .view-lines").nth(1).waitFor({ timeout: 15000 });
+        await page.waitForTimeout(1000);
+        await axeRun(page, ["page-has-heading-one"]);
+      }, { colorScheme }),
+    ),
+  ]);
+  return errs;
+}
+
 const t0 = Date.now();
 const xml = readFileSync(join(OUT, "sitemap.xml"), "utf8");
 const routes = [...new Set([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname).concat("/playground"))];
 routes.push(UNKNOWN);
+// SMOKE_ONLY=extra skips the page loads while working on the other checks.
+if (process.env.SMOKE_ONLY === "extra") routes.length = 0;
 const jobs = routes.flatMap((r) => VIEWPORTS.map((vp) => [r, vp]));
 
 const server = await serve();
@@ -234,7 +346,7 @@ await Promise.all(
 );
 failures.push(...(await checkCurlLink(browser, base, "JSON", {})));
 failures.push(...(await checkCurlLink(browser, base, "TypeScript", { activeOperation: "generateTypes", typeLanguage: "typescript" })));
-failures.push(...(await checkWorkspace(browser, base)));
+for (const found of await Promise.all([checkWorkspace(browser, base), checkSpeedAndOffline(browser, base)])) failures.push(...found);
 await browser.close();
 server.close();
 

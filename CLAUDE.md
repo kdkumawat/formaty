@@ -79,6 +79,11 @@ Code layout under `src/lib/instant/`:
 
 Components: `src/components/instant/InstantApp.tsx` (one toolbar row: unified smart input + hidden `<input type="datetime-local">` fallback, ‹ Live/Now › hour steps, and on the standalone page only the display options plus theme/share/reset/copy; then the hero clock with day nav and Instant/Range), `src/components/instant/LocationPicker.tsx` (modal that surfaces countries first, then curated cities + the full IANA zone list grouped by region; matches by country, city, country code, or raw IANA id). `TimelineBoard.tsx` is the only list of locations (there is no separate chip row): the home row first, per-row hover actions (copy, make home, remove), drag a row label to reorder, night shading and an amber working-hours bar on every strip, arrow keys on a focused strip, and the "Add location" button in its footer.
 
+### Editor and offline use
+
+- Monaco is bundled with the app (`src/lib/monaco/setup.ts`), never loaded from a CDN. Render it through **`src/components/CodeEditor.tsx`**, which shows a plain text box until Monaco has loaded and hands over text, focus and cursor.
+- `public/sw.js` serves pages network-first and `/_next/static` from its cache. `scripts/write-version.mjs` stamps the build id into it after `next build` and writes `out/offline.json`, the files saved for offline use after the first visit.
+
 ### Shareable state
 
 `src/lib/shareState.ts` serializes the workspace state (`WorkspaceState`) into a URL hash — `j:` + encoded JSON for small state, `e:` + lz-string for large. Every link carries `tabs` + `tabSnapshots` (one tab or all), so Compare and Utils tabs open as themselves. Opening a link adds the shared tab(s) next to the visitor's saved session (`sharedTabEntries` + the merge effect after the restore effect in `WorkspaceContent.tsx`) and strips the hash; it never replaces their tabs. Short links (`src/lib/playgroundApi.ts`) only show when `FORMATY_API_URL` is set.

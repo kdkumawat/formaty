@@ -124,7 +124,7 @@ function normalizeLooseJson(input: string): string {
   return out;
 }
 
-/** Parse JSON; accepts common loose forms (single quotes, trailing commas). */
+/** Parse JSON; accepts common loose forms (single quotes, trailing commas) and JSON Lines. */
 export function parseJsonInput(input: string): JsonValue {
   return plainNumbers(parseJsonExact(input));
 }
@@ -134,11 +134,31 @@ export function parseJsonExact(input: string): JsonValue {
   try {
     return parseExactJson(input);
   } catch (strictErr) {
+    const lines = parseJsonLines(input);
+    if (lines) return lines;
     try {
       return parseExactJson(normalizeLooseJson(input));
     } catch {
       throw strictErr;
     }
+  }
+}
+
+/** True when `input` starts as JSON Lines: one object or list per line, as in logs and exports. */
+export const looksLikeJsonLines = (input: string): boolean => /^\s*[{[][^\n]*[}\]]\s*\n\s*[{[]/.test(input);
+
+/** JSON Lines as a list, or null when `input` is something else. */
+function parseJsonLines(input: string): JsonValue[] | null {
+  if (!looksLikeJsonLines(input)) return null;
+  const lines = input.split("\n").filter((line) => line.trim());
+  try {
+    return lines.map((line) => {
+      const value = parseExactJson(line);
+      if (value === null || typeof value !== "object") throw new Error("not a record");
+      return value;
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -263,51 +283,47 @@ export function flattenJson(input: JsonValue, prefix = ""): Record<string, JsonV
   return flattenJsonIter(input as IterJsonValue, prefix);
 }
 
+/** The keys in a flat path: `a.b` is two, `a\\.b` is the one key "a.b" (see `flatKey`). */
+function splitFlatPath(path: string): string[] {
+  if (!path.includes("\\")) return path.split(".");
+  const keys: string[] = [""];
+  for (let i = 0; i < path.length; i++) {
+    if (path[i] === "\\" && (path[i + 1] === "." || path[i + 1] === "\\")) keys[keys.length - 1] += path[++i];
+    else if (path[i] === ".") keys.push("");
+    else keys[keys.length - 1] += path[i];
+  }
+  return keys;
+}
+
+/** The nested form of a flat object. Keys 0, 1, 2… with none left out become a list; other number keys stay names. */
 export function unflattenJson(flat: Record<string, JsonValue>): JsonValue {
-  const result: Record<string, JsonValue> = {};
-  Object.entries(flat).forEach(([path, value]) => {
-    const parts = path.split(".");
-    let current: Record<string, JsonValue> | JsonValue[] = result;
-    parts.forEach((part, index) => {
-      const isLast = index === parts.length - 1;
-      const nextPart = parts[index + 1];
-      const keyIsIndex = /^\d+$/.test(part);
-      const nextIsIndex = !!nextPart && /^\d+$/.test(nextPart);
-
-      if (isLast) {
-        if (Array.isArray(current)) {
-          current[Number(part)] = value;
-        } else {
-          current[part] = value;
-        }
-        return;
-      }
-
-      if (Array.isArray(current)) {
-        const idx = Number(part);
-        if (current[idx] === undefined) {
-          current[idx] = nextIsIndex ? [] : {};
-        }
-        current = current[idx] as Record<string, JsonValue> | JsonValue[];
-      } else if (keyIsIndex) {
-        const idx = Number(part);
-        const existing = current[idx as unknown as keyof typeof current];
-        if (!Array.isArray(existing)) {
-          current[idx as unknown as keyof typeof current] = nextIsIndex ? [] : {};
-        }
-        current = current[idx as unknown as keyof typeof current] as Record<
-          string,
-          JsonValue
-        > | JsonValue[];
-      } else {
-        if (current[part] === undefined) {
-          current[part] = nextIsIndex ? [] : {};
-        }
-        current = current[part] as Record<string, JsonValue> | JsonValue[];
-      }
-    });
-  });
-  return result;
+  type Group = Map<string, Group | { value: JsonValue }>;
+  const isEmptyContainer = (v: JsonValue) => v !== null && typeof v === "object" && !Object.keys(v).length;
+  const root: Group = new Map();
+  for (const [path, value] of Object.entries(flat)) {
+    const keys = splitFlatPath(path);
+    const conflict = () => new Error(`Cannot unflatten: "${path}" clashes with another key that is a value and a group at once`);
+    let group = root;
+    for (const key of keys.slice(0, -1)) {
+      let next = group.get(key);
+      if (!next || (!(next instanceof Map) && isEmptyContainer(next.value))) group.set(key, (next = new Map()));
+      if (!(next instanceof Map)) throw conflict();
+      group = next;
+    }
+    const last = keys[keys.length - 1];
+    if (!group.has(last)) group.set(last, { value });
+    else if (!isEmptyContainer(value)) throw conflict();
+  }
+  const build = (group: Group): JsonValue => {
+    const child = (key: string): JsonValue => {
+      const node = group.get(key)!;
+      return node instanceof Map ? build(node) : node.value;
+    };
+    const keys = [...group.keys()];
+    if (keys.length && keys.every((_, i) => group.has(String(i)))) return keys.map((_, i) => child(String(i)));
+    return Object.fromEntries(keys.map((key) => [key, child(key)]));
+  };
+  return build(root);
 }
 
 function pathPreview(path: string[], token: string, type: "key" | "index"): string {
@@ -418,8 +434,15 @@ const keepDigits = (type: yaml.Type): yaml.Type =>
       /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(text) && losesDigits(text) ? markNumber(text) : type.construct(text),
   });
 
-const yamlTypes = (yaml as unknown as { types: { int: yaml.Type; float: yaml.Type } }).types;
-const YAML_READ = yaml.DEFAULT_SCHEMA.extend({ implicit: [keepDigits(yamlTypes.int), keepDigits(yamlTypes.float)] });
+/** JSON has no dates or bytes, so these stay the text that was typed. */
+const keepText = (type: yaml.Type): yaml.Type =>
+  Object.assign(Object.create(yaml.Type.prototype) as yaml.Type, type, { construct: (text: string) => text });
+
+const yamlTypes = (yaml as unknown as { types: Record<"int" | "float" | "timestamp" | "binary", yaml.Type> }).types;
+const YAML_READ = yaml.DEFAULT_SCHEMA.extend({
+  implicit: [keepDigits(yamlTypes.int), keepDigits(yamlTypes.float), keepText(yamlTypes.timestamp)],
+  explicit: [keepText(yamlTypes.binary)],
+});
 const YAML_WRITE = yaml.DEFAULT_SCHEMA.extend({
   implicit: [
     new yaml.Type("tag:formaty.dev,2026:number", {
@@ -463,18 +486,53 @@ export function toYaml(input: JsonValue, options?: yaml.DumpOptions): string {
   );
 }
 
-/** Document object for XMLBuilder: a lone object/primitive key becomes the document element, anything else gets a synthetic `root`. */
-export function xmlDocument(input: JsonValue): object {
-  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
-    const keys = Object.keys(input);
-    const v = input[keys[0]];
-    if (keys.length === 1 && /^[A-Za-z_][\w.-]*$/.test(keys[0]) && !Array.isArray(v)) return input;
-  }
-  return { root: input };
+const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.:-]*$/u;
+const XML_ATTRIBUTE = "@_";
+
+/** `key` as a legal tag or attribute name that `used` does not hold yet: "first name" is first_name, "1st" is _1st. */
+function xmlName(key: string, used: Set<string>): string {
+  const prefix = key.startsWith(XML_ATTRIBUTE) && key.length > XML_ATTRIBUTE.length ? XML_ATTRIBUTE : "";
+  const name = key.slice(prefix.length);
+  if (XML_NAME.test(name) || key === "#text") return key;
+  const legal = name.replace(/[^\p{L}\p{N}\p{M}_.:-]+/gu, "_");
+  const base = prefix + (XML_NAME.test(legal) ? legal : `_${legal === "_" ? "" : legal}`);
+  let unique = base;
+  for (let n = 2; used.has(unique); n++) unique = `${base}_${n}`;
+  used.add(unique);
+  return unique;
 }
 
-export function toXml(input: JsonValue): string {
-  const builder = new XMLBuilder({ format: true });
+/** `value` as XMLBuilder needs it: legal names only, and a list inside a list as <item> elements. */
+function xmlValue(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) {
+    // An empty list would vanish together with its key.
+    return value.length ? value.map((v) => (Array.isArray(v) ? { item: xmlValue(v) } : xmlValue(v))) : "";
+  }
+  if (value === null || typeof value !== "object") return value;
+  const used = new Set(Object.keys(value));
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [xmlName(key, used), xmlValue(v)]));
+}
+
+/** Document object for XMLBuilder: a lone object/primitive key becomes the document element, anything else goes in a synthetic `root`, a list as its <item> elements. */
+function xmlDocument(input: JsonValue): object {
+  if (Array.isArray(input)) return { root: { item: xmlValue(input) } };
+  const value = xmlValue(input);
+  if (typeof value === "object" && value !== null) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && !/^[@#]/.test(keys[0]) && !Array.isArray((value as Record<string, JsonValue>)[keys[0]])) return value;
+  }
+  return { root: value };
+}
+
+export function toXml(input: JsonValue, options?: { indentation?: number; minify?: boolean }): string {
+  const builder = new XMLBuilder({
+    format: !options?.minify,
+    indentBy: " ".repeat(Math.max(1, Math.min(10, options?.indentation ?? 2))),
+    ignoreAttributes: false,
+    attributeNamePrefix: XML_ATTRIBUTE,
+    // Without this, x="true" is written as a bare x, which is not XML.
+    suppressBooleanAttributes: false,
+  });
   return builder.build(xmlDocument(mapExactNumbers(exactOf(input), String)));
 }
 

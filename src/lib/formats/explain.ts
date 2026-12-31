@@ -176,6 +176,28 @@ function yamlProblem(raw: string): Pick<InputProblem, "message" | "line"> | null
   return { message, line };
 }
 
+function xmlProblem(raw: string): Pick<InputProblem, "message" | "line"> | null {
+  if (/No XML elements/.test(raw)) return { message: "No XML elements found. XML starts with a tag like <root>.", line: null };
+  const m = /^(.*) \((\d+):\d+\)$/.exec(raw);
+  if (!m) return null;
+  const line = Number(m[2]);
+  const mismatch = /Expected closing tag '([^']+)'.*instead of closing tag '([^']+)'/.exec(m[1]);
+  const message = mismatch
+    ? `</${mismatch[2]}> at line ${line} does not match the open tag <${mismatch[1]}>. Close <${mismatch[1]}> first.`
+    : /Multiple possible root/.test(m[1])
+      ? `A second outer element starts at line ${line}. XML needs one element around everything.`
+      : /has not been opened/.test(m[1])
+        ? `A closing tag at line ${line} has no opening tag.`
+        : /Unclosed tag|Invalid '\[/.test(m[1])
+          ? `A tag is not closed${/Unclosed tag/.test(m[1]) ? ` at line ${line}` : ""}. Add the missing closing tag.`
+          : /ttribute/.test(m[1])
+            ? `An attribute at line ${line} is not written correctly. Use name="value", once per name.`
+            : /char '&'/.test(m[1])
+              ? `An "&" at line ${line} stands on its own. Write it as &amp;.`
+              : `XML could not be read at line ${line}. Check the tags around it.`;
+  return { message, line };
+}
+
 function tomlProblem(raw: string): Pick<InputProblem, "message" | "line"> | null {
   const m = /row (\d+), col (\d+)/.exec(raw);
   if (!m) return null;
@@ -312,9 +334,7 @@ export function explainProblem({ input, raw, format, forced }: ProblemContext): 
             ? csvProblem(raw)
             : format === "curl"
               ? curlProblem(raw)
-              : /No XML elements/.test(raw)
-                ? { message: "No XML elements found. XML starts with a tag like <root>.", line: null }
-                : null;
+              : xmlProblem(raw);
   if (known) return done(known.message, known.line);
 
   return done(`Could not read this as ${INPUT_FORMAT_LABELS[format]}. Check the content, or choose another format under Read as.`);

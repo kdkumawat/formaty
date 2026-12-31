@@ -1,10 +1,9 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { CodeEditor } from "@/components/CodeEditor";
 
 // Monaco lays out only the visible lines, so a 120,000 line paste stays fast (a plain
-// textarea lays out every line). Loaded lazily; the box below keeps its size meanwhile.
-const JsonEditor = dynamic(() => import("@/components/JsonEditor").then((m) => m.JsonEditor), { ssr: false });
+// textarea lays out every line).
 
 /** Flat plain-text input for list panes: same pane size before and after Monaco loads. */
 export function ListEditor({
@@ -33,7 +32,7 @@ export function ListEditor({
   return (
     <div className="relative min-h-[96px] flex-1 bg-[var(--workspace-panel)] focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--focus)]">
       <div className="absolute inset-0">
-        <JsonEditor
+        <CodeEditor
           value={value}
           onChange={onChange}
           language="plaintext"

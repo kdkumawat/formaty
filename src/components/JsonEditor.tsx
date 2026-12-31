@@ -3,10 +3,11 @@
 import React from "react";
 import type { editor } from "monaco-editor";
 import Editor from "@monaco-editor/react";
+import "@/lib/monaco/setup";
 import { defineFormatyThemes, resolveFormatyTheme } from "@/lib/utils/monacoThemes";
 import { applyLargeFileOptions, pinNoopJsonWorker, isHugeInput } from "@/lib/monaco/largeFile";
 
-interface JsonEditorProps {
+export interface JsonEditorProps {
   value: string;
   onChange: (next: string) => void;
   readOnly?: boolean;

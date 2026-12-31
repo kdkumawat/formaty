@@ -23,23 +23,19 @@ import {
   type CopyFormat,
 } from "@/components/kit";
 import dynamic from "next/dynamic";
+import { CodeEditor } from "@/components/CodeEditor";
 import type { ComponentType, RefAttributes } from "react";
 import type { DiffNavState, JsonDiffEditorProps, JsonDiffEditorRef } from "@/components/JsonDiffEditor";
-import { ListComparePanel, type ListCompareExport } from "@/components/ListComparePanel";
-import { SingleListPanel } from "@/components/SingleListPanel";
+import type { ListCompareExport } from "@/components/ListComparePanel";
 import { SplitHandle } from "@/components/compare/shared";
 import { DEFAULT_LIST_PARSE_OPTIONS, type ListBucket, type ListParseOptions } from "@/lib/json/listCompare";
-import {
-  UtilsPanel,
-  defaultUtilToolState,
-  type UtilTab,
-  type UtilsStateMap,
-} from "@/components/UtilsPanel";
-import { UTIL_SAMPLES, UTIL_TABS } from "@/lib/utils/devtools";
+import { defaultUtilToolState, type UtilsStateMap } from "@/components/utils/state";
+import { UTIL_SAMPLES, UTIL_TABS, type UtilTab } from "@/lib/utils/devtools";
 import {
   exactOf,
   flattenJson,
   generateOpenApiSpec,
+  looksLikeJsonLines,
   parseJsonExact,
   parseJsonInput,
   plainNumbers,
@@ -50,9 +46,6 @@ import {
 // Monaco is the single biggest client dependency (~5MB) and is only needed on
 // views that render a code editor. Load it lazily so list-compare / SQL / utils
 // pages never pull it in (mirrors how GraphView code-splits jsoncrack).
-const JsonEditor = dynamic(() => import("@/components/JsonEditor").then((m) => m.JsonEditor), {
-  ssr: false,
-});
 const JsonDiffEditor = dynamic(
   () => import("@/components/JsonDiffEditor").then((m) => m.JsonDiffEditor),
   { ssr: false },
@@ -70,6 +63,15 @@ const QueryView = dynamic(() => import("@/components/QueryView").then((m) => m.Q
   ssr: false,
 });
 const TableView = dynamic(() => import("@/components/TableView").then((m) => m.TableView), {
+  ssr: false,
+});
+const ListComparePanel = dynamic(() => import("@/components/ListComparePanel").then((m) => m.ListComparePanel), {
+  ssr: false,
+});
+const SingleListPanel = dynamic(() => import("@/components/SingleListPanel").then((m) => m.SingleListPanel), {
+  ssr: false,
+});
+const UtilsPanel = dynamic(() => import("@/components/UtilsPanel").then((m) => m.UtilsPanel), {
   ssr: false,
 });
 const CommandPalette = dynamic(
@@ -739,6 +741,7 @@ export function WorkspaceContent({
 
   const detectedInputFormat = useMemo(() => detectFormat(input), [input]);
   const resolvedInputFormat: InputFormatKind = inputFormatOverride ?? detectedInputFormat;
+  const inputIsJsonLines = resolvedInputFormat === "json" && looksLikeJsonLines(input);
 
   /** True for a cURL command whose response has not been fetched. Converting it must wait for a deliberate send. */
   const needsSend = useCallback((textOverride?: string): boolean => {
@@ -1836,6 +1839,7 @@ export function WorkspaceContent({
     const tabular =
       Array.isArray(parsedOutput) &&
       parsedOutput.length > 0 &&
+      !isLargeRight && // the table is off for these
       parsedOutput.every((x) => x !== null && typeof x === "object" && !Array.isArray(x));
     if (rightView === "table" && autoTableRef.current && !tabular) {
       autoTableRef.current = false;
@@ -1853,7 +1857,7 @@ export function WorkspaceContent({
       autoTableRef.current = true;
       setRightView("table");
     }
-  }, [parsedOutput, rightView, isDiffMode, isUtilsMode, outputLanguage, convertToFormat, activeOperation]);
+  }, [parsedOutput, rightView, isDiffMode, isUtilsMode, outputLanguage, convertToFormat, activeOperation, isLargeRight]);
 
   useEffect(() => {
     if (!sessionRestoredRef.current || !input.trim() || !activeOperation) return;
@@ -4116,7 +4120,7 @@ export function WorkspaceContent({
       <span className={sbItem}>{inputSizeFormatted}</span>
       <span className={`${sbItem} max-md:hidden`}>{inputLineCount.toLocaleString()} {inputLineCount === 1 ? "line" : "lines"}</span>
       {cursorPosition && <span className={`${sbItem} max-md:hidden`}>Ln {cursorPosition.line}, Col {cursorPosition.column}</span>}
-      {inputValid === true && <span className={`${sbAlways} text-ok`}>Valid {getInputFormatLabel(resolvedInputFormat)}</span>}
+      {inputValid === true && <span className={`${sbAlways} text-ok`}>Valid {inputIsJsonLines ? "JSON Lines" : getInputFormatLabel(resolvedInputFormat)}</span>}
       {inputValid === false &&
         (inputProblem?.line ? (
           <Tooltip content={inputProblem.message}>
@@ -4147,6 +4151,7 @@ export function WorkspaceContent({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      <h1 className="sr-only">Formaty playground</h1>
       {dragActive && (
         <div className="pointer-events-none absolute inset-0 z-[100] flex items-center justify-center bg-[var(--workspace-background)]/70 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed border-primary/50 bg-[var(--workspace-panel)]/90 px-10 py-8 shadow-2xl shadow-primary/10">
@@ -4338,7 +4343,8 @@ export function WorkspaceContent({
             onClick={() => setFocusedPane("input")}
             onMouseEnter={() => setFocusedPane("input")}
           >
-            <JsonEditor
+            <CodeEditor
+              ariaLabel="Input"
               value={input}
               onChange={(next) => {
                 setInput(next);
@@ -4346,7 +4352,7 @@ export function WorkspaceContent({
                 setFocusedPane("input");
               }}
               className="h-full"
-              language={resolvedInputFormat === "toml" || resolvedInputFormat === "csv" || resolvedInputFormat === "curl" ? "plaintext" : resolvedInputFormat}
+              language={resolvedInputFormat === "toml" || resolvedInputFormat === "csv" || resolvedInputFormat === "curl" ? "plaintext" : inputIsJsonLines ? "jsonl" : resolvedInputFormat}
               monacoTheme={monacoTheme}
               fontSize={editorFontSize}
               wordWrap={lineWrap ? "on" : "off"}
@@ -4568,7 +4574,8 @@ export function WorkspaceContent({
                       </p>
                     </div>
                   ) : (
-                  <JsonEditor
+                  <CodeEditor
+                    ariaLabel="Result"
                     value={output}
                     onChange={setOutput}
                     className="h-full min-h-0 flex-1"

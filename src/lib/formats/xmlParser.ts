@@ -1,8 +1,7 @@
-import { XMLParser, XMLBuilder } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { FormatAdapter } from "./types";
 import { inferCell } from "./csvParser";
-import { xmlDocument, type JsonValue } from "@/lib/json/core";
-import { exactOf, mapExactNumbers } from "@/lib/json/exactNumbers";
+import { toXml, type JsonValue } from "@/lib/json/core";
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -13,16 +12,9 @@ const parser = new XMLParser({
   trimValues: true,
   ignoreDeclaration: true,
   ignorePiTags: true,
+  // Also reads character codes such as &#65;.
+  htmlEntities: true,
 });
-
-function createXmlBuilder(indent = 2, minify = false) {
-  return new XMLBuilder({
-    format: !minify,
-    ignoreAttributes: false,
-    attributeNamePrefix: "@_",
-    indentBy: minify ? "" : " ".repeat(Math.max(1, Math.min(10, indent))),
-  });
-}
 
 /** The leading `<?xml …?>` declaration of `text` (after optional BOM/whitespace), or undefined. */
 export function xmlDeclarationOf(text: string): string | undefined {
@@ -33,14 +25,18 @@ export const xmlAdapter: FormatAdapter = {
   kind: "xml",
   parse(input: string): JsonValue {
     if (!input.includes("<")) throw new Error("No XML elements found");
-    const parsed = parser.parse(input);
-    return parsed as JsonValue;
+    // The parser takes broken XML and guesses. A BOM or blank line at the top is fine; the validator thinks not.
+    const start = input.search(/[^\uFEFF\s]/);
+    const checked = XMLValidator.validate(input.slice(start));
+    if (checked !== true) {
+      const { msg, line, col } = checked.err;
+      throw new Error(`${msg} (${input.slice(0, start).split("\n").length - 1 + line}:${col})`);
+    }
+    return parser.parse(input) as JsonValue;
   },
   stringify(data: JsonValue, options?: Parameters<FormatAdapter["stringify"]>[1]): string {
-    const indent = options?.indentation ?? 2;
     const minify = options?.minify ?? false;
-    const b = createXmlBuilder(indent, minify);
-    const body = b.build(xmlDocument(mapExactNumbers(exactOf(data), String)));
+    const body = toXml(data, { indentation: options?.indentation, minify });
     return options?.xmlDeclaration ? options.xmlDeclaration + (minify ? "" : "\n") + body : body;
   },
 };
