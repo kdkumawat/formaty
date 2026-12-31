@@ -1,4 +1,6 @@
 /** Parse, compare, and format two lists/sets for SQL IN and similar exports. */
+import { canonicalNumber, mapExactNumbers, markNumber, parseExactJson } from "./exactNumbers";
+import { cellText, type JsonValue } from "./streaming";
 
 export type ListDelimiter = "auto" | "newline" | "comma" | "semicolon" | "pipe" | "whitespace" | "json";
 
@@ -237,7 +239,7 @@ function stripOuterQuotes(s: string): string {
 export function detectListDelimiter(text: string): ResolvedListDelimiter {
   const t = text.trim();
   if (!t) return "newline";
-  if (tryParseJsonArray(t)) return "json";
+  if (isJsonArray(t)) return "json";
   if (t.includes("\n")) {
     // One item per line with a trailing separator ('a',\n'b',\n'a'): split on that separator,
     // which also breaks on the line ends. The last line may leave it off.
@@ -256,18 +258,27 @@ export function detectListDelimiter(text: string): ResolvedListDelimiter {
   return "newline";
 }
 
+function isJsonArray(text: string): boolean {
+  if (text[0] !== "[") return false;
+  try {
+    return Array.isArray(JSON.parse(text));
+  } catch {
+    return false;
+  }
+}
+
 function tryParseJsonArray(text: string): string[] | null {
   const t = text.trim();
   if (!t) return null;
   try {
-    const parsed = JSON.parse(t) as unknown;
+    const parsed = parseExactJson(t);
     if (Array.isArray(parsed)) {
-      return parsed.map((v) => {
-        if (v === null || v === undefined) return "";
-        if (typeof v === "string") return v;
-        if (typeof v === "number" || typeof v === "boolean") return String(v);
-        return JSON.stringify(v);
+      // One spelling per value, so 1.10 matches 1.1 while long ids keep every digit.
+      const items = mapExactNumbers(parsed, (digits) => {
+        const text = canonicalNumber(digits);
+        return text === String(Number(digits)) ? Number(digits) : markNumber(text);
       });
+      return (items as JsonValue[]).map(cellText);
     }
     // Single object → no list
     return null;
@@ -362,8 +373,7 @@ export function normalizeListKey(value: string, options: ListParseOptions): stri
   if (options.numericNormalize) {
     const t = v.trim();
     if (t !== "" && /^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(t)) {
-      const n = Number(t);
-      if (Number.isFinite(n)) v = String(n);
+      if (Number.isFinite(Number(t))) v = canonicalNumber(t);
     }
   }
   return v;
@@ -538,7 +548,14 @@ function compareNumeric(a: string, b: string): number {
   const nb = Number(b);
   const aNum = a.trim() !== "" && Number.isFinite(na);
   const bNum = b.trim() !== "" && Number.isFinite(nb);
-  if (aNum && bNum) return na - nb;
+  if (aNum && bNum) {
+    if (na !== nb) return na - nb;
+    // Long ids that round to the same double.
+    const [ia, ib] = [a.trim(), b.trim()];
+    if (!/^-?\d{16,}$/.test(ia) || !/^-?\d{16,}$/.test(ib)) return 0;
+    const [x, y] = [BigInt(ia), BigInt(ib)];
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
   if (aNum) return -1;
   if (bNum) return 1;
   return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
@@ -646,11 +663,11 @@ function escapeJsDouble(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-function tryAsNumber(s: string): number | null {
+/** The item as a number literal, or null when it isn't one. Long ids keep every digit. */
+function numberLiteral(s: string): string | null {
   const t = s.trim();
   if (t === "" || !/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(t)) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
+  return Number.isFinite(Number(t)) ? canonicalNumber(t) : null;
 }
 
 export function formatListItems(
@@ -702,8 +719,7 @@ function formatValues(values: string[], format: ListExportFormat): string {
     case "sql-in-unquoted":
       return `IN (${values
         .map((v) => {
-          const n = tryAsNumber(v);
-          return n !== null ? String(n) : `'${escapeSqlSingle(v)}'`;
+          return numberLiteral(v) ?? `'${escapeSqlSingle(v)}'`;
         })
         .join(", ")})`;
     case "sql-values":
@@ -734,14 +750,7 @@ function formatValues(values: string[], format: ListExportFormat): string {
     case "json-array":
       return JSON.stringify(values, null, 2);
     case "json-array-numbers":
-      return JSON.stringify(
-        values.map((v) => {
-          const n = tryAsNumber(v);
-          return n !== null ? n : v;
-        }),
-        null,
-        2,
-      );
+      return `[\n${values.map((v) => `  ${numberLiteral(v) ?? JSON.stringify(v)}`).join(",\n")}\n]`;
     case "newline":
     case "raw":
       return values.join("\n");
@@ -967,8 +976,7 @@ export function formatSqlClause(items: ListItem[], opts: SqlClauseOptions): stri
   const quoteItem = (v: string): string => {
     if (quote === "double") return `"${escapeSqlDouble(v)}"`;
     if (quote === "none") {
-      const n = tryAsNumber(v);
-      return n !== null ? String(n) : `'${escapeSqlSingle(v)}'`;
+      return numberLiteral(v) ?? `'${escapeSqlSingle(v)}'`;
     }
     return `'${escapeSqlSingle(v)}'`;
   };

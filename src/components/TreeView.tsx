@@ -12,7 +12,8 @@ import {
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, MagnifyingGlassIcon } from "@heroicons/react/16/solid";
 import { Button, IconButton, Segmented, TextField, Tooltip } from "@/components/kit";
 import type { JsonValue } from "@/lib/json/core";
-import { searchJson, type SearchMatch } from "@/lib/json/core";
+import { formatJson, minifyJson, searchJson, type SearchMatch } from "@/lib/json/core";
+import { exactDigits, exactOf, isExactNumber } from "@/lib/json/exactNumbers";
 import { HUGE_INPUT_BYTES } from "@/lib/io/size";
 import { ReadOnlyTextViewer } from "@/components/editor/ReadOnlyTextViewer";
 
@@ -63,10 +64,11 @@ const MAX_CHILDREN_PREVIEW = 200;
 function valueType(value: JsonValue): string {
   if (Array.isArray(value)) return "array";
   if (value === null) return "null";
-  return typeof value;
+  return isExactNumber(value) ? "number" : typeof value;
 }
 
 function prettyValue(value: JsonValue): string {
+  if (isExactNumber(value)) return exactDigits(value);
   if (typeof value === "string") {
     const s = value.length > 120 ? `${value.slice(0, 120)}…` : value;
     return `"${s}"`;
@@ -76,9 +78,9 @@ function prettyValue(value: JsonValue): string {
 }
 
 function valueForCopy(value: JsonValue): string {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return isExactNumber(value) ? exactDigits(value) : value;
   try {
-    return JSON.stringify(value, null, 2);
+    return formatJson(value);
   } catch {
     return String(value);
   }
@@ -171,9 +173,9 @@ function Node({
   const branchClass = "border-[var(--input)]";
   const keyClass = "font-mono text-[var(--syn-key)]";
   const text =
-    typeof value === "string"
+    valueType(value) === "string"
       ? "text-[var(--syn-string)]"
-      : typeof value === "number"
+      : valueType(value) === "number"
         ? "text-[var(--syn-number)]"
         : typeof value === "boolean" || value === null
           ? "text-[var(--syn-bool)]"
@@ -295,7 +297,7 @@ function Node({
 
 export const TreeView = forwardRef<TreeViewRef, TreeViewProps>(function TreeView(
   {
-    data,
+    data: plainData,
     className,
     isDark = false,
     largeFile = false,
@@ -307,6 +309,8 @@ export const TreeView = forwardRef<TreeViewRef, TreeViewProps>(function TreeView
   }: TreeViewProps,
   ref,
 ) {
+  // Show numbers as typed, not as a double rounds them.
+  const data = exactOf(plainData);
   const rootLabel = useMemo(
     () => (Array.isArray(data) ? "$[]" : "$"),
     [data],
@@ -404,12 +408,12 @@ export const TreeView = forwardRef<TreeViewRef, TreeViewProps>(function TreeView
       if (Array.isArray(data)) {
         // Render the first 200 elements then a summary line for the rest.
         const head = data.slice(0, 200);
-        const headText = head.map((v) => JSON.stringify(v)).join(",\n");
+        const headText = head.map((v) => minifyJson(v)).join(",\n");
         return head.length < data.length
           ? `${headText},\n… (${data.length - head.length} more items, view in editor)`
           : headText;
       }
-      return JSON.stringify(data, null, 2);
+      return formatJson(data);
     } catch {
       return "(unable to preview)";
     }

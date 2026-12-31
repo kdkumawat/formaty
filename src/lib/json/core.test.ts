@@ -158,3 +158,22 @@ describe("integer inference", () => {
     expect(schema.properties.mixed.items?.type).toBe("number");
   });
 });
+
+describe("generateTypes with keys that are not identifiers", () => {
+  const data = { "soap:Body": "x", soap_Body: 1, "@_id": 2, "1st": true, ok: null, "a\"b": 1 };
+
+  it("renames the field and keeps the original key", () => {
+    const py = generateTypes(data, "pydantic");
+    expect(py).toContain('    soap_Body_2: str = Field(alias="soap:Body")\n    soap_Body: int\n    id: int = Field(alias="@_id")\n    field_1st: bool = Field(alias="1st")\n    ok: None\n    a_b: int = Field(alias="a\\"b")');
+    expect(generateTypes(data, "python")).toContain('    soap_Body_2: str  # "soap:Body"');
+    expect(generateTypes(data, "java")).toContain('  public String soap_Body_2; // "soap:Body"');
+    expect(generateTypes(data, "kotlin")).toContain('    val soap_Body_2: String, // "soap:Body"');
+    expect(generateTypes(data, "rust")).toContain('    #[serde(rename = "soap:Body")]\n    soap_Body_2: String,');
+    expect(generateTypes(data, "protobuf")).toContain('  string soap_Body_2 = 1 [json_name = "soap:Body"];');
+    expect(generateTypes(data, "swift")).toContain('        case soap_Body_2 = "soap:Body"\n        case soap_Body\n');
+  });
+
+  it("leaves ordinary fields as they were", () => {
+    expect(generateTypes({ user_id: 1 }, "swift")).toBe("struct JsonData: Codable {\n    let user_id: Int\n}");
+  });
+});

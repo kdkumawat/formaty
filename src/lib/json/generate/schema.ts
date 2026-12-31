@@ -30,10 +30,12 @@ export function inferJsonSchema(input: JsonValue): JsonValue {
 
 /**
  * Collapse sibling samples into one representative value: object keys are unioned,
- * numbers stay integer only if every sample is, anything else takes the first sample.
+ * numbers stay integer only if every sample is, nulls give way to any real value, anything else takes the
+ * first sample.
  */
 export function mergeSamples(values: JsonValue[]): JsonValue {
-  const vals = values.filter((v) => v !== undefined);
+  const present = values.filter((v) => v !== undefined && v !== null);
+  const vals = present.length ? present : values.filter((v) => v !== undefined);
   const isObj = (v: JsonValue) => !!v && typeof v === "object" && !Array.isArray(v);
   if (vals.every((v) => typeof v === "number")) {
     return vals.every((v) => Number.isInteger(v)) ? vals[0] : 0.5;

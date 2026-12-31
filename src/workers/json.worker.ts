@@ -8,6 +8,7 @@ import {
   inferJsonSchema,
   minifyJson,
   parseJsonInput,
+  plainNumbers,
   removeEmptyDeep,
   searchJson,
   sortKeysDeep,
@@ -22,7 +23,7 @@ import {
   type SqlGenerateOptions,
   type TypeTargetLanguage,
 } from "@/lib/json/core";
-import { parseInput, stringifyOutput, type FormatKind, type FormatStringifyOptions } from "@/lib/formats";
+import { parseInput, parseInputExact, stringifyOutput, type FormatKind, type FormatStringifyOptions } from "@/lib/formats";
 import { WORKER_INPUT_CAP_BYTES, assertBelowCap } from "@/lib/io/size";
 
 type WorkerAction =
@@ -100,11 +101,12 @@ export function dispatch(action: string, payload: Record<string, unknown>): {
         result = parseJsonInput(payload.input as string);
         break;
       case "parseFormat":
-        result = parseInput(payload.input as string, payload.format as FormatKind);
+        // `exact` keeps long and trailing-zero numbers digit for digit (see exactNumbers.ts).
+        result = (payload.exact ? parseInputExact : parseInput)(payload.input as string, payload.format as FormatKind);
         break;
       case "search":
         result = searchJson(
-          payload.json as JsonValue,
+          plainNumbers(payload.json as JsonValue),
           payload.query as string,
           payload.mode as SearchMode,
           Boolean(payload.caseSensitive),
@@ -130,7 +132,7 @@ export function dispatch(action: string, payload: Record<string, unknown>): {
         break;
       case "generateTs":
         result = generateTypeScript(
-          payload.json as JsonValue,
+          plainNumbers(payload.json as JsonValue),
           (payload.rootName as string) || "JsonData",
         );
         break;
@@ -144,7 +146,7 @@ export function dispatch(action: string, payload: Record<string, unknown>): {
           });
         } else {
           result = generateTypes(
-            payload.json as JsonValue,
+            plainNumbers(payload.json as JsonValue),
             language,
             (payload.rootName as string) || "JsonData",
           );
@@ -152,12 +154,12 @@ export function dispatch(action: string, payload: Record<string, unknown>): {
         break;
       }
       case "schema":
-        result = inferJsonSchema(payload.json as JsonValue);
+        result = inferJsonSchema(plainNumbers(payload.json as JsonValue));
         break;
       case "validate": {
         const schemaId = "__current__";
         const validate = ajv.compile(payload.schema as object);
-        const valid = validate(payload.json);
+        const valid = validate(plainNumbers(payload.json as JsonValue));
         result = { valid, errors: validate.errors ?? [] };
         // Bound the schema cache: AJV keeps compiled schemas in a Map.
         ajv.removeSchema(schemaId);

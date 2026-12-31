@@ -6,7 +6,8 @@ import { detectFormat, getInputFormatLabel, stringifyOutput, type FormatKind, ty
 import { downloadText } from "@/components/compare/shared";
 import { Highlighted } from "@/components/Highlighted";
 import { langForOutput } from "@/lib/highlight";
-import type { JsonValue } from "@/lib/json/core";
+import { exactOf, type JsonValue } from "@/lib/json/core";
+import { cellText } from "@/lib/json/streaming";
 import { InputHeader, InputErrorStrip, OutputHeader } from "@/components/workspace/PaneHeaders";
 import {
   DEFAULT_LEARNED_CHIPS,
@@ -61,7 +62,7 @@ function Table({ rows }: { rows: Row[] }) {
             <tr key={i} className="border-b border-[var(--workspace-border)]">
               {cols.map((c) => (
                 <td key={c} className="h-7 whitespace-nowrap px-3 font-mono">
-                  {r[c] === undefined ? "" : typeof r[c] === "object" ? JSON.stringify(r[c]) : String(r[c])}
+                  {r[c] === null ? "null" : cellText(r[c])}
                 </td>
               ))}
             </tr>
@@ -101,7 +102,7 @@ export default function Transform({ preset = {} }: { preset?: TransformPreset })
   if (res.ok && res !== good) setGood(res);
   const shown = res.ok ? res : good;
 
-  const rows = shown && Array.isArray(shown.data) && shown.data.length > 0 && shown.data.every(isRow) ? (shown.data as Row[]) : null;
+  const rows = shown && Array.isArray(shown.data) && shown.data.length > 0 && shown.data.every(isRow) ? (exactOf(shown.data) as Row[]) : null;
   const isFmt = sel.startsWith("fmt:");
   const showTable = view === "table" && isFmt && rows;
   const output = shown?.output ?? "";

@@ -26,6 +26,9 @@ import {
 } from "@/components/kit";
 import { WrapText } from "lucide-react";
 import { HUGE_INPUT_BYTES } from "@/lib/io/size";
+import { formatJson, minifyJson } from "@/lib/json/core";
+import { exactOf, isExactNumber } from "@/lib/json/exactNumbers";
+import { cellText } from "@/lib/json/streaming";
 import { ReadOnlyTextViewer } from "@/components/editor/ReadOnlyTextViewer";
 import {
   Table,
@@ -59,6 +62,8 @@ function isNested(val: JsonValue | undefined): val is JsonValue {
   return val !== null && val !== undefined && typeof val === "object";
 }
 
+const isNumeric = (val: JsonValue | undefined) => typeof val === "number" || isExactNumber(val);
+
 function nestedMeta(val: JsonValue): string {
   if (Array.isArray(val)) return `array · ${val.length}`;
   if (val && typeof val === "object") {
@@ -76,15 +81,7 @@ function truncateCell(s: string): string {
 }
 
 function cellDisplay(val: JsonValue | undefined): string {
-  if (val === null || val === undefined) return "";
-  if (typeof val === "object") {
-    try {
-      return JSON.stringify(val);
-    } catch {
-      return String(val);
-    }
-  }
-  return String(val);
+  return cellText(val);
 }
 
 /** Normalize any JsonValue into tabular rows when possible. */
@@ -114,7 +111,9 @@ export function toTableRows(data: JsonValue): { rows: Row[]; headers: string[] }
   return null;
 }
 
-export function TableView({ data, className = "", fontSize = 13, byteSize }: TableViewProps) {
+export function TableView({ data: plainData, className = "", fontSize = 13, byteSize }: TableViewProps) {
+  // Show numbers as typed: a rounded id in a table is a wrong id.
+  const data = exactOf(plainData);
   // Prefer the parent-supplied byte size (known from the source string). Fall
   // back to a sample-and-extrapolate estimate only if no byteSize is given;
   // a sample of 100 elements of a >2 MiB array is enough to tip into huge.
@@ -141,12 +140,12 @@ export function TableView({ data, className = "", fontSize = 13, byteSize }: Tab
     try {
       if (Array.isArray(data)) {
         const head = data.slice(0, 200);
-        const headText = head.map((v) => JSON.stringify(v)).join(",\n");
+        const headText = head.map((v) => minifyJson(v)).join(",\n");
         return head.length < data.length
           ? `${headText},\n… (${data.length - head.length} more items, view in editor)`
           : headText;
       }
-      return JSON.stringify(data, null, 2);
+      return formatJson(data);
     } catch {
       return "(unable to preview)";
     }
@@ -204,7 +203,8 @@ export function TableView({ data, className = "", fontSize = 13, byteSize }: Tab
         const bn = Number(bs);
         let cmp: number;
         if (Number.isFinite(an) && Number.isFinite(bn) && as.trim() !== "" && bs.trim() !== "") {
-          cmp = an - bn;
+          // Long ids can round to the same double: compare their digits then.
+          cmp = an - bn || as.localeCompare(bs, undefined, { numeric: true });
         } else {
           cmp = as.localeCompare(bs, undefined, { numeric: true, sensitivity: "base" });
         }
@@ -351,7 +351,7 @@ export function TableView({ data, className = "", fontSize = 13, byteSize }: Tab
             <TableHeader>
               <TableRow className={cn(headerClass, "sticky top-0 z-10 shadow-[inset_0_-1px_0_var(--workspace-border)] hover:bg-[var(--workspace-panel)]")}>
                 {visibleHeaders.map((h) => (
-                  <TableHead key={h} className={`whitespace-nowrap p-0 ${typeof base.rows[0]?.[h] === "number" ? "text-right" : ""}`}>
+                  <TableHead key={h} className={`whitespace-nowrap p-0 ${isNumeric(base.rows[0]?.[h]) ? "text-right" : ""}`}>
                     <Button
                       variant="ghost"
                       aria-label={`Sort by ${h}`}
@@ -418,7 +418,7 @@ export function TableView({ data, className = "", fontSize = 13, byteSize }: Tab
                           key={h}
                           className={cn(
                             "max-w-[240px] px-2 py-1 align-top font-mono leading-[1.6]",
-                            typeof val === "number" && "text-right tabular-nums",
+                            isNumeric(val) && "text-right tabular-nums",
                             selectedRow !== i && (typeof val === "boolean" ? "text-[var(--syn-bool)]" : val === null ? "italic text-[var(--faint)]" : ""),
                           )}
                         >

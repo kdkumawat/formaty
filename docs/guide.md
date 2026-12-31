@@ -95,6 +95,7 @@ Paste a cURL command to execute it locally and inspect the response:
 - **Response metadata**: HTTP status, size, timing, content-type
 - **Actions**: format, query, generate types/schema/OpenAPI from the response
 - **Generate code** from the parsed request: JavaScript `fetch`, Axios, Python `requests`, Go (`net/http`) - pick a target to write it to the output pane, copy, or download
+- **Understood options**: `-X`, `-H`, `-d` / `--data-*`, `--json`, `-G`, `-I`, `-u`, `-b`, `-A`, `-e`, `--oauth2-bearer`, `--url`, `--url-query`, including a browser's "Copy as cURL" (bash). Multipart forms (`-F`), several requests in one command (`--next`), and bodies, headers or cookies read from a file are refused with a message. Browsers don't let a page send `Cookie`, `Referer`, `Origin` or `Host`, so a request run here goes without them and says so; generated code keeps them
 - Press `⌘/Ctrl + Enter` (or click the hint chip) to re-execute after editing the command
 
 This is a lightweight local-first API debugging flow - not a Postman clone (no environments, proxy, or collections).
@@ -102,6 +103,8 @@ This is a lightweight local-first API debugging flow - not a Postman clone (no e
 ---
 
 ## Format Options
+
+Numbers are written back digit for digit: `1234567890123456789`, `1.10` and `1e3` are not rounded or shortened when formatting, sorting, minifying or converting. Compare tells long numbers apart by every digit, in documents and in lists, and document compare treats `1.10` and `1.1` as the same value. YAML spells `1e3` as `1.0e+3`, which every YAML reader sees as a number. Queries compute with ordinary JavaScript numbers, so their results can still round. Decimals read from TOML are also shortened: `1.10` becomes `1.1`.
 
 | Option | Description |
 |--------|-------------|

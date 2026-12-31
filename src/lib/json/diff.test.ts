@@ -123,3 +123,37 @@ describe("tryParseStructured", () => {
     expect(tryParseStructured("just some prose text")).toBeNull();
   });
 });
+
+describe("numbers a double can't hold", () => {
+  const A = "1234567890123456789";
+  const B = "1234567890123456788";
+
+  it("reports long ids that differ only in the last digits, with their digits", () => {
+    expect(summarizeDiffFromText(`{"id":${A}}`, `{"id":${B}}`)!.rows).toEqual([{ path: "$.id", left: A, right: B, change: "changed" }]);
+    expect(summarizeDiffFromText(`{"id":${A}}`, `{"id":${A}}`)!.total).toBe(0);
+    expect(summarizeDiffFromText(A, B)!.total).toBe(1);
+    expect(summarizeDiffFromText(`id: ${A}`, `{"id":${B}}`)!.total).toBe(1);
+    // One side fits a double, the other doesn't.
+    expect(summarizeDiffFromText("[9007199254740993]", "[9007199254740992]")!.rows[0]).toMatchObject({ left: "9007199254740993", right: "9007199254740992" });
+  });
+
+  it("does not report the same value written differently", () => {
+    expect(summarizeDiffFromText('{"a":1.10,"b":1e3,"c":2.0,"d":-0}', '{"a":1.1,"b":1000,"c":2,"d":0}')!.total).toBe(0);
+    expect(summarizeDiffFromText('{"a":1.10}', '{"a":"1.10"}')!.total).toBe(1);
+  });
+
+  it("shows nested values with their digits", () => {
+    expect(summarizeDiffFromText("{}", `{"o":{"id":${A},"p":1.10}}`)!.rows[0].right).toBe(`{"id":${A},"p":1.10}`);
+  });
+
+  it("tells them apart when array order is ignored", () => {
+    const opts = { ignoreArrayOrder: true };
+    expect(summarizeDiffFromText(`[${A},1.10]`, `[1.1,${A}]`, opts)!.total).toBe(0);
+    const s = summarizeDiffFromText(`[${A}]`, `[${B}]`, opts)!;
+    expect(s.rows.map((r) => [r.change, r.path])).toEqual([["removed", `$[${A}]`], ["added", `$[${B}]`]]);
+    const byId = summarizeDiffFromText(`[{"id":${A},"n":1}]`, `[{"id":${B},"n":1}]`, { ...opts, arrayKey: "id" })!;
+    expect(byId.rows.map((r) => r.path)).toEqual([`$[id=${A}]`, `$[id=${B}]`]);
+    const noId = summarizeDiffFromText('[{"id":null}]', '[{"n":1}]', { ...opts, arrayKey: "id" })!;
+    expect(noId.rows.map((r) => r.path)).toEqual(["$[id=null]", "$[id=undefined]"]);
+  });
+});

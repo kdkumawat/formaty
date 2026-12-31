@@ -2,6 +2,7 @@ import { XMLParser, XMLBuilder } from "fast-xml-parser";
 import type { FormatAdapter } from "./types";
 import { inferCell } from "./csvParser";
 import { xmlDocument, type JsonValue } from "@/lib/json/core";
+import { exactOf, mapExactNumbers } from "@/lib/json/exactNumbers";
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -39,7 +40,7 @@ export const xmlAdapter: FormatAdapter = {
     const indent = options?.indentation ?? 2;
     const minify = options?.minify ?? false;
     const b = createXmlBuilder(indent, minify);
-    const body = b.build(xmlDocument(data));
+    const body = b.build(xmlDocument(mapExactNumbers(exactOf(data), String)));
     return options?.xmlDeclaration ? options.xmlDeclaration + (minify ? "" : "\n") + body : body;
   },
 };

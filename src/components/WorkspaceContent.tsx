@@ -37,9 +37,12 @@ import {
 } from "@/components/UtilsPanel";
 import { UTIL_SAMPLES, UTIL_TABS } from "@/lib/utils/devtools";
 import {
+  exactOf,
   flattenJson,
   generateOpenApiSpec,
+  parseJsonExact,
   parseJsonInput,
+  plainNumbers,
   toCsv,
   toHtmlTable,
   toMarkdownTable,
@@ -731,6 +734,7 @@ export function WorkspaceContent({
   const detectedInputFormat = useMemo(() => detectFormat(input), [input]);
   const resolvedInputFormat: InputFormatKind = inputFormatOverride ?? detectedInputFormat;
 
+  /** The input with its numbers digit for digit, for writers. Use plainNumbers() to compute with it or keep it in state. */
   const getParsedInput = useCallback(async (textOverride?: string): Promise<JsonValue> => {
     const source = textOverride ?? input;
     const inputFmt = textOverride ? detectFormat(source) : resolvedInputFormat;
@@ -754,9 +758,9 @@ export function WorkspaceContent({
         }
       }
       const fmt = detectFormat(responseText) === "curl" ? "json" : (detectFormat(responseText) as FormatKind);
-      return run<JsonValue>("parseFormat", { input: responseText, format: fmt });
+      return run<JsonValue>("parseFormat", { input: responseText, format: fmt, exact: true });
     }
-    return run<JsonValue>("parseFormat", { input: source, format: inputFmt });
+    return run<JsonValue>("parseFormat", { input: source, format: inputFmt, exact: true });
   }, [input, resolvedInputFormat, run]);
 
   const pushHistory = useCallback((next: string) => {
@@ -1389,7 +1393,7 @@ export function WorkspaceContent({
         }
         try {
           if (initialState.outputFormat === "json" || !initialState.outputFormat) {
-            setParsedOutput(JSON.parse(initialState.output) as JsonValue);
+            setParsedOutput(parseJsonInput(initialState.output));
           } else if (initialState.outputFormat && initialState.output) {
             void import("@/lib/formats").then(({ parseInput }) => {
               setParsedOutput(parseInput(initialState.output!, initialState.outputFormat!));
@@ -1951,13 +1955,13 @@ export function WorkspaceContent({
       setError(null);
       const currentFmt = detectFormat(currentInput);
       if (currentFmt === "curl") return;
-      void run<JsonValue>("parseFormat", { input: currentInput, format: currentFmt })
+      void run<JsonValue>("parseFormat", { input: currentInput, format: currentFmt, exact: true })
         .then(async (json) => {
           const out = await convertJsonToOutput(json, { toFormat: convertToFormat });
           setOutput(out);
           setOutputExt(EXT_BY_FORMAT[convertToFormat]);
           setOutputLanguage(convertToFormat);
-          setParsedOutput(json);
+          setParsedOutput(plainNumbers(json));
           // Keep Transform mode and the user's chosen output view (don't clobber Compare/Utils,
           // and don't clobber Types/Schema modes when the user picks Sample on a tab
           // that inherited those settings from another tab).
@@ -2104,6 +2108,7 @@ export function WorkspaceContent({
           json = await run<JsonValue>("parseFormat", {
             input: toParse,
             format: parseFmt,
+            exact: true,
           });
         } catch (e) {
           if (fmt !== "curl") throw e;
@@ -2121,7 +2126,7 @@ export function WorkspaceContent({
         }
         if (activeOperation && STICKY_OPS.includes(activeOperation)) {
           // Keep the chosen output (types, schema, ...) and refresh it for the new input.
-          setParsedOutput(json);
+          setParsedOutput(plainNumbers(json));
           executeOperationRef.current?.(activeOperation, {
             inputText: text,
             ...(activeOperation === "generateTypes" ? { typeLanguage } : {}),
@@ -2130,7 +2135,7 @@ export function WorkspaceContent({
         }
         const result = await convertJsonToOutput(json);
         setOutputData(result, "parse");
-        setParsedOutput(json);
+        setParsedOutput(plainNumbers(json));
         setActiveOperation(null);
         if (!isDesktopLayout) setMobileShowOutput(true);
       } catch (e) {
@@ -2279,7 +2284,7 @@ export function WorkspaceContent({
         }
 
         if (action === "openapi") {
-          const spec = generateOpenApiSpec(left);
+          const spec = generateOpenApiSpec(plainNumbers(left));
           setOutputData(spec, action, "json");
           return;
         }
@@ -2300,20 +2305,20 @@ export function WorkspaceContent({
             sortKeys: formatConfig.sortKeys,
           });
           setOutputData(out, action, target);
-          setParsedOutput(preparedJson);
+          setParsedOutput(plainNumbers(preparedJson));
           return;
         }
 
         const result = await run<unknown>(action as never, { json: left });
         if (action === "minify" && typeof result === "string") {
           setOutputData(result, action, "json");
-          setParsedOutput(JSON.parse(result) as JsonValue);
+          setParsedOutput(parseJsonInput(result));
           return;
         }
         const jsonResult = (typeof result === "string" ? JSON.parse(result) : result) as JsonValue;
         const out = await convertJsonToOutput(jsonResult, { toFormat: "json" });
         setOutputData(out, action, "json");
-        setParsedOutput(jsonResult);
+        setParsedOutput(plainNumbers(jsonResult));
       } catch (e) {
         setError(e instanceof Error ? e.message : "Operation failed.");
       } finally {
@@ -2336,7 +2341,7 @@ export function WorkspaceContent({
         setOutput(result);
         setOutputExt(EXT_BY_FORMAT[toFormat]);
         setOutputLanguage(toFormat);
-        setParsedOutput(json);
+        setParsedOutput(plainNumbers(json));
         setActiveOperation(null);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Conversion failed");
@@ -2393,13 +2398,13 @@ export function WorkspaceContent({
       try {
         if (side === "left" || side === "both") {
           if (left.trim()) {
-            left = formatJson(JSON.parse(left) as JsonValue, { indentation: formatOptions.indentation, sortKeys });
+            left = formatJson(parseJsonExact(left), { indentation: formatOptions.indentation, sortKeys });
             ok = true;
           }
         }
         if (side === "right" || side === "both") {
           if (right.trim()) {
-            right = formatJson(JSON.parse(right) as JsonValue, { indentation: formatOptions.indentation, sortKeys });
+            right = formatJson(parseJsonExact(right), { indentation: formatOptions.indentation, sortKeys });
             ok = true;
           }
         }
@@ -2888,7 +2893,7 @@ export function WorkspaceContent({
         let data: JsonValue | null = parsedOutput;
         if (data == null) {
           try {
-            data = JSON.parse(raw) as JsonValue;
+            data = parseJsonExact(raw);
           } catch {
             data = null;
           }
@@ -3073,7 +3078,7 @@ export function WorkspaceContent({
       let finalText = text;
       if (autoFormatOnPaste && text.trim() && fmt !== "curl") {
         try {
-          const json = await run<JsonValue>("parseFormat", { input: text, format: fmt });
+          const json = await run<JsonValue>("parseFormat", { input: text, format: fmt, exact: true });
           finalText = await convertJsonToOutput(json, { toFormat: fmt as FormatKind, sourceText: text });
         } catch {
           finalText = text;
@@ -3314,7 +3319,7 @@ export function WorkspaceContent({
         const src = input.trim() || SAMPLE_JSON_TABLE;
         try {
           const json = parseJsonInput(src);
-          const flat = flattenJson(json);
+          const flat = flattenJson(exactOf(json));
           const csv = toCsv(flat);
           // Skip the live-transform cycle this setInput would trigger so it
           // can't clobber the recipe's CSV output set below.
@@ -3322,7 +3327,7 @@ export function WorkspaceContent({
           setInput(src);
           pushHistory(src);
           setOutput(csv);
-          setParsedOutput(flat);
+          setParsedOutput(plainNumbers(flat));
           setOutputLanguage("csv");
           setOutputExt("csv");
           setConvertToFormat("csv");
@@ -3815,7 +3820,7 @@ export function WorkspaceContent({
   const copyGraphAs = async (id: string) => {
     const g = graphViewRef.current;
     if (id === "json") {
-      await navigator.clipboard.writeText(JSON.stringify(parsedOutput, null, 2));
+      await navigator.clipboard.writeText(formatJson(parsedOutput));
     } else if (!g) {
       throw new Error("Graph export is not ready yet.");
     } else if (id === "png") await g.copyPngToClipboard();
@@ -4473,6 +4478,11 @@ export function WorkspaceContent({
                       {curlMeta.headers["content-type"] && (
                         <span className="hidden truncate font-mono text-[13px] text-[var(--workspace-text-muted)] sm:inline">
                           {curlMeta.headers["content-type"]}
+                        </span>
+                      )}
+                      {curlMeta.notSent.length > 0 && (
+                        <span className="text-[13px] text-[var(--workspace-text)]">
+                          Sent without {curlMeta.notSent.join(", ")}: browsers don&apos;t allow it
                         </span>
                       )}
                       <span className="ml-auto text-[13px] text-[var(--workspace-text-muted)]">Response</span>
