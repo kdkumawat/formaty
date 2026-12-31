@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { headersNotSent, executeCurlDetailed, parseCurl } from "./parseCurl";
+import { headersNotSent, requestHost, executeCurlDetailed, parseCurl } from "./parseCurl";
 
 describe("parseCurl", () => {
   it("reads a Chrome 'Copy as cURL' command", () => {
@@ -113,5 +113,13 @@ describe("parseCurl: shells, files and several requests", () => {
 
   it("names the headers a browser will not send", () => {
     expect(headersNotSent(parseCurl("curl https://a.com -b a=1 -e https://b.com -A me -H 'sec-fetch-mode: cors'"))).toEqual(["Cookie", "Referer"]);
+  });
+});
+
+describe("requestHost", () => {
+  it("names where the request goes, never the credentials or path", () => {
+    expect(requestHost("curl 'https://me:secret@api.example.com:8443/v1?key=1' -d x")).toBe("api.example.com:8443");
+    expect(requestHost("curl")).toBe("");
+    expect(requestHost("curl https://a.com -F file=@x")).toBe("");
   });
 });

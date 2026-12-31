@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { repairJson } from "@/lib/json/repair";
 import { detectFormat, getInputFormatLabel, stringifyOutput, type FormatKind, type InputFormatKind } from "@/lib/formats";
 import { downloadText } from "@/components/compare/shared";
 import { Highlighted } from "@/components/Highlighted";
@@ -101,6 +102,7 @@ export default function Transform({ preset = {} }: { preset?: TransformPreset })
   const [good, setGood] = useState(res.ok ? res : null);
   if (res.ok && res !== good) setGood(res);
   const shown = res.ok ? res : good;
+  const fixed = useMemo(() => (res.ok || kind !== "json" ? null : repairJson(text)), [res, kind, text]);
 
   const rows = shown && Array.isArray(shown.data) && shown.data.length > 0 && shown.data.every(isRow) ? (exactOf(shown.data) as Row[]) : null;
   const isFmt = sel.startsWith("fmt:");
@@ -157,7 +159,14 @@ export default function Transform({ preset = {} }: { preset?: TransformPreset })
           wrap={wrap}
           placeholder="Paste JSON, XML, YAML, TOML or CSV"
         />
-        {!res.ok && <InputErrorStrip message={res.error} line={null} onGoToLine={() => {}} />}
+        {!res.ok && (
+          <InputErrorStrip
+            message={res.error}
+            line={null}
+            onGoToLine={() => {}}
+            actions={fixed !== null ? [{ label: "Fix JSON", onClick: () => setText(fixed) }] : undefined}
+          />
+        )}
       </section>
 
       <section aria-label="Output" className="flex min-h-[260px] min-w-0 flex-1 flex-col min-[901px]:min-h-0">

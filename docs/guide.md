@@ -29,7 +29,7 @@ On parse errors, use **Clear** or **Load table sample** in the error panel. JSON
 | **YAML** | Parse and convert |
 | **TOML** | Parse and convert |
 | **CSV** | Parse and convert (array of objects); configurable delimiter |
-| **cURL** | Paste a curl command; formaty executes it and renders the API response |
+| **cURL** | Paste a curl command, then press **Send request**; formaty runs it from your browser and renders the API response |
 
 Input format is auto-detected when you paste or import. Override it via the input format dropdown in the status bar. Empty workspace includes a **Table** sample (array of objects).
 
@@ -90,7 +90,7 @@ Type inference is communicated in the output - review inferred types before trus
 
 ## cURL / API
 
-Paste a cURL command to execute it locally and inspect the response:
+Paste a cURL command and press **Send request** (or Ctrl/Cmd+Enter) to run it from your browser and inspect the response. Nothing is sent before that, also when the command comes from a share link:
 
 - **Response metadata**: HTTP status, size, timing, content-type
 - **Actions**: format, query, generate types/schema/OpenAPI from the response

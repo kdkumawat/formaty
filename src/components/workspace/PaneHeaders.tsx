@@ -203,7 +203,7 @@ export function InputErrorStrip({
   message: string;
   line: number | null;
   onGoToLine: (l: number) => void;
-  /** Extra ways out, e.g. "Read as JSON" and "Back to Auto". */
+  /** Extra ways out, e.g. "Fix JSON", "Read as JSON" and "Back to Auto". */
   actions?: Array<{ label: string; onClick: () => void }>;
 }) {
   return (
@@ -277,6 +277,13 @@ const VIEWS: Array<{ value: View; text: string; icon: ReactNode }> = [
   { value: "table", text: "Table", icon: <TableCellsIcon /> },
 ];
 
+type SqlDialect = "sqlite" | "postgres" | "mysql";
+const SQL_DIALECTS: Array<{ value: SqlDialect; label: string }> = [
+  { value: "postgres", label: "PostgreSQL" },
+  { value: "mysql", label: "MySQL" },
+  { value: "sqlite", label: "SQLite" },
+];
+
 const keepOpen = (e: Event) => e.preventDefault();
 
 export function OutputHeader(p: OutputHeaderProps) {
@@ -288,6 +295,8 @@ export function OutputHeader(p: OutputHeaderProps) {
   const [narrow, setNarrow] = useState(false);
   // Under ~800px the chips still fit but the view control no longer does beside them (non-JSON input adds chips), so it becomes a dropdown first.
   const [tight, setTight] = useState(false);
+  // Under ~480px (phones) the view and SQL dialect move into the options menu, so they never cover the output picker.
+  const [phone, setPhone] = useState(false);
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -296,6 +305,7 @@ export function OutputHeader(p: OutputHeaderProps) {
       setRoomy(entry.contentRect.width >= 1180);
       setNarrow(entry.contentRect.width < 640);
       setTight(entry.contentRect.width < 800);
+      setPhone(entry.contentRect.width < 480);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -322,6 +332,28 @@ export function OutputHeader(p: OutputHeaderProps) {
         </IconButton>
       </MenuTrigger>
       <MenuContent align="end" className="w-60">
+        {phone && p.isData && (
+          <>
+            <MenuLabel>View</MenuLabel>
+            <MenuRadioGroup value={p.view} onValueChange={(v) => p.onView(v as View)}>
+              {VIEWS.map((v) => (
+                <MenuRadioItem key={v.value} value={v.value} disabled={v.value !== "raw" && !p.canVisualize}>{v.text}</MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+            <MenuSeparator />
+          </>
+        )}
+        {phone && p.isSql && (
+          <>
+            <MenuLabel>Database</MenuLabel>
+            <MenuRadioGroup value={p.sqlDialect} onValueChange={(v) => p.onSqlDialect(v as SqlDialect)}>
+              {SQL_DIALECTS.map((d) => (
+                <MenuRadioItem key={d.value} value={d.value}>{d.label}</MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+            <MenuSeparator />
+          </>
+        )}
         <MenuLabel>Options</MenuLabel>
         {p.isData && (
           <>
@@ -384,16 +416,12 @@ export function OutputHeader(p: OutputHeaderProps) {
         left={
           <>
             <OutputPicker selected={p.selected} learned={p.learned} onSelect={p.onSelect} curl={p.curl} compact={compact} collapsed={narrow} />
-            {p.isSql && (
+            {p.isSql && !phone && (
               <Select
                 aria-label="SQL dialect"
-                options={[
-                  { value: "postgres", label: "PostgreSQL" },
-                  { value: "mysql", label: "MySQL" },
-                  { value: "sqlite", label: "SQLite" },
-                ]}
+                options={SQL_DIALECTS}
                 value={p.sqlDialect}
-                onChange={(v) => p.onSqlDialect(v as "sqlite" | "postgres" | "mysql")}
+                onChange={(v) => p.onSqlDialect(v as SqlDialect)}
               />
             )}
             {status}
@@ -415,7 +443,7 @@ export function OutputHeader(p: OutputHeaderProps) {
               </>
             }
           >
-            {p.isData && tight && (
+            {p.isData && tight && !phone && (
               <span data-tour="view-switcher" className="shrink-0">
                 <Select
                   aria-label="Output view"

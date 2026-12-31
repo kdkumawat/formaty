@@ -42,8 +42,8 @@ export function OutputPicker({ selected, learned, onSelect, curl, compact = fals
       ))}
       <Menu>
         <MenuTrigger asChild>
-          <Chip on={!inChips} iconRight={<ChevronDownIcon />}>
-            {inChips && !collapsed ? "More" : outputLabel(selected)}
+          <Chip on={!inChips} iconRight={<ChevronDownIcon />} className="min-w-0 max-w-full shrink">
+            <span className="truncate">{inChips && !collapsed ? "More" : outputLabel(selected)}</span>
           </Chip>
         </MenuTrigger>
         <MenuContent>

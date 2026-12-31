@@ -56,6 +56,10 @@ describe("cleanJson", () => {
     });
   });
 
+  it("leaves text inside strings and long numbers alone", () => {
+    expect(cleanJson('{"a": "None of it, }", "id": 1234567890123456789,}')).toBe('{\n  "a": "None of it, }",\n  "id": 1234567890123456789\n}');
+  });
+
   it("throws a short error for hopeless input", () => {
     expect(() => cleanJson("just some words")).toThrow(/Could not clean/);
   });

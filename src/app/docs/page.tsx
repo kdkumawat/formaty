@@ -92,7 +92,7 @@ export default function DocsPage() {
                 items={[
                   ["JSON, XML, YAML, TOML", "Convert between any of them. The output chips and the More menu choose the target."],
                   ["CSV", "Read as an array of objects. The command palette has CSV delimiter entries for comma, tab, semicolon and pipe."],
-                  ["cURL", <>A pasted curl command is parsed and shown as JSON. <Ui>Send request</Ui> appears in the input header and runs it. <Ui>More</Ui> lists <Ui>Code from this cURL</Ui> for client code.</>],
+                  ["cURL", <><Ui>Send request</Ui> under the editor runs a pasted command and shows the response. Nothing is sent until you press it (or Ctrl/Cmd+Enter), also when the command comes from a share link. <Ui>More</Ui> lists <Ui>Code from this cURL</Ui> for client code.</>],
                 ]}
               />
             </Section>
@@ -119,7 +119,7 @@ export default function DocsPage() {
                   ["Tidy", "Rewrites the input in its own format, neatly indented. Available when the input is valid and is not cURL."],
                   ["Clear", "Empties the input. Shown once there is input."],
                   ["Hide input", <>The arrow at the right of the input header collapses the pane so the output gets the full width. A <Ui>Show input</Ui> button brings it back. <Kbd>Alt M</Kbd> does the same for the output pane.</>],
-                  ["Error strip", <>When the input does not parse, a message appears under the editor with <Ui>Go to line</Ui>.</>],
+                  ["Error strip", <>When the input does not parse, a message appears under the editor with <Ui>Go to line</Ui>. If the JSON can be repaired without guessing (commas, quotes, comments, brackets left open at the end), <Ui>Fix JSON</Ui> does it, and you can undo it.</>],
                 ]}
               />
 
@@ -246,7 +246,7 @@ export default function DocsPage() {
                 The question-mark button opens help: keyboard shortcuts, the tour, this documentation and GitHub.
               </P>
               <P>
-                The status bar runs along the bottom. On the left, <Ui>Nothing leaves this device</Ui> links to the Privacy section, followed by details about the current tab. On the right are <Ui>Live</Ui> (a switch), the indent width (click to cycle it), <Ui>Shortcuts</Ui> and <Ui>Feedback</Ui>.
+                The status bar runs along the bottom. On the left, <Ui>Nothing leaves this device</Ui> links to the Privacy section (a tab holding a cURL command names the server its request goes to instead), followed by details about the current tab. On the right are <Ui>Live</Ui> (a switch), the indent width (click to cycle it), <Ui>Shortcuts</Ui> and <Ui>Feedback</Ui>.
               </P>
             </Section>
 
